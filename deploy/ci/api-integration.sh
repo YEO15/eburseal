@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# api-integration.sh — end-to-end tests of the deployed API (C3), run by the CI job
+# "integration" against a real WildFly, and usable by hand against any environment.
+#
+# Usage: API=https://host:port/<context>/api PASSWORD=<test password> deploy/ci/api-integration.sh
+#   Accounts expected (created by the CI job): issuer "ci-issuer" (ISSUER, supcom) and
+#   user "ci-user" (UTILISATEUR), both with $PASSWORD.
+#   INSECURE=1 accepts a self-signed certificate (local WildFly in CI only).
+#
+# Each check prints PASS/FAIL; the script exits with 1 if any check failed.
+set -uo pipefail
+
+: "${API:?API base URL required}"
+: "${PASSWORD:?PASSWORD required}"
+CURL=(curl -sS --max-time 20)
+[ "${INSECURE:-0}" = "1" ] && CURL+=(-k)
+
+failures=0
+pass() { echo "PASS  $1"; }
+fail() { echo "FAIL  $1"; failures=$((failures + 1)); }
+
+# call METHOD PATH [BODY] [TOKEN] -> sets STATUS, BODY_OUT, HEADERS_OUT
+call() {
+    local method=$1 path=$2 body=${3-} token=${4-}
+    local args=(-X "$method" -D "$tmp/headers" -o "$tmp/body" -w '%{http_code}')
+    [ -n "$body" ] && args+=(-H 'Content-Type: application/json' --data-binary "$body")
+    [ -n "$token" ] && args+=(-H "Authorization: Bearer $token")
+    STATUS=$("${CURL[@]}" "${args[@]}" "$API$path" || echo 000)
+    BODY_OUT=$(cat "$tmp/body" 2>/dev/null || true)
+    HEADERS_OUT=$(cat "$tmp/headers" 2>/dev/null || true)
+}
+
+expect() {   # expect NAME STATUS
+    if [ "$STATUS" = "$2" ]; then pass "$1 ($STATUS)"; else fail "$1: expected $2, got $STATUS"; fi
+}
+
+no_leak() {  # the body must never reveal internals
+    if grep -qiE 'exception|resteasy|at [a-z]+\.[a-z]+\.|\.java:|org\.jboss|stack' <<<"$BODY_OUT"; then
+        fail "$1: internal details leaked"
+    else
+        pass "$1: no internal details"
+    fi
+}
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+HASH=$(printf '%s' "$PASSWORD" | openssl dgst -sha3-224 | awk '{print $NF}')
+WRONG=$(printf 'b%.0s' $(seq 56))
+HOLDER=$(printf 'ab%.0s' $(seq 32))
+ISSUE="{\"holderRef\":\"$HOLDER\",\"title\":\"Licence\",\"year\":2026}"
+
+echo "== Availability"
+call GET /info;                                             expect "GET /info" 200
+
+echo "== Authentication"
+call POST /diplomas "$ISSUE";                               expect "issue without token" 401
+grep -qi '^www-authenticate: bearer' <<<"$HEADERS_OUT" && pass "401 announces Bearer" || fail "401 without WWW-Authenticate"
+call POST /auth/login "{\"login\":\"ci-issuer\",\"password\":\"$WRONG\"}"; expect "login, wrong password" 401
+WRONG_BODY=$BODY_OUT
+call POST /auth/login "{\"login\":\"nobody\",\"password\":\"$HASH\"}";     expect "login, unknown account" 401
+[ "$BODY_OUT" = "$WRONG_BODY" ] && pass "unknown account and wrong password look the same" \
+                                 || fail "responses differ: account enumeration possible"
+call POST /auth/login '{"login":"ci-issuer"';                expect "login, malformed JSON" 400
+no_leak "login, malformed JSON"
+call POST /auth/login "{\"login\":\"x' OR '1'='1\",\"password\":\"$HASH\"}"; expect "login, injection attempt" 400
+call POST /auth/login "{\"login\":\"ci-issuer\",\"password\":\"clear-text\"}"; expect "login, clear-text password refused" 400
+
+call POST /auth/login "{\"login\":\"ci-issuer\",\"password\":\"$HASH\"}";  expect "login issuer" 200
+grep -qi '^cache-control: .*no-store' <<<"$HEADERS_OUT" && pass "token response not cached" || fail "token response cacheable"
+ISSUER_TOKEN=$(jq -r .access_token <<<"$BODY_OUT")
+call POST /auth/login "{\"login\":\"ci-user\",\"password\":\"$HASH\"}";    expect "login user" 200
+USER_TOKEN=$(jq -r .access_token <<<"$BODY_OUT")
+
+echo "== Authorization"
+call POST /diplomas "$ISSUE" "$USER_TOKEN";                 expect "issue with UTILISATEUR role" 403
+call POST /diplomas "$ISSUE" "${ISSUER_TOKEN%?}A";          expect "issue with tampered token" 401
+call POST /diplomas "$ISSUE" "v4.local.AAAA";               expect "issue with v4.local token" 401
+call POST /diplomas "$ISSUE" "eyJhbGciOiJub25lIn0.e30.";    expect "issue with JWT alg=none" 401
+
+echo "== Vertical flow: issue -> verify -> tamper -> verify"
+call POST /diplomas "$ISSUE" "$ISSUER_TOKEN";               expect "issue with ISSUER role" 201
+DIPLOMA=$BODY_OUT
+call POST /verify "$DIPLOMA";                               expect "verify genuine diploma" 200
+[ "$(jq -r .verdict <<<"$BODY_OUT")" = "AUTHENTIC" ] && pass "genuine diploma is AUTHENTIC" || fail "genuine diploma not AUTHENTIC: $BODY_OUT"
+[ "$(jq -r 'keys|join(",")' <<<"$BODY_OUT")" = "verdict" ] && pass "verify answers the verdict only" || fail "verify leaks data: $BODY_OUT"
+TAMPERED=$(jq -c '.year = 2025' <<<"$DIPLOMA")
+call POST /verify "$TAMPERED";                              expect "verify tampered diploma" 200
+[ "$(jq -r .verdict <<<"$BODY_OUT")" = "FORGED" ] && pass "tampered diploma is FORGED" || fail "tampered diploma not FORGED: $BODY_OUT"
+
+echo "== Brute force"
+for _ in 1 2 3 4 5; do call POST /auth/login "{\"login\":\"ci-target\",\"password\":\"$WRONG\"}"; done
+call POST /auth/login "{\"login\":\"ci-target\",\"password\":\"$WRONG\"}"; expect "6th failure on one account" 429
+grep -qi '^retry-after:' <<<"$HEADERS_OUT" && pass "429 gives Retry-After" || fail "429 without Retry-After"
+
+echo
+if [ "$failures" -eq 0 ]; then echo "All checks passed."; else echo "$failures check(s) failed."; exit 1; fi

@@ -14,10 +14,12 @@ import java.util.HexFormat;
  * ({@code login:ROLE:institution:$argon2id$...}) for a password typed without echo.
  *
  * <p>The stored value is Argon2id(SHA3-224(password)), matching what the client sends.
- * Usage: {@code java ... tn.supcom.eburseal.iam.AccountTool <login> <ROLE> [institution] [--append <file>]}
+ * Usage: {@code java ... tn.supcom.eburseal.iam.AccountTool [--password-stdin] <login> <ROLE> [institution] [--append <file>]}
  * or {@code ... AccountTool --client-hash} to print SHA3-224(password) for API tests.
  * Use {@code --append} rather than a shell redirection: a redirected output hides the
  * console, and the password could not be read without echo.
+ * For automation (CI), {@code --password-stdin} reads the password from the standard input
+ * instead of the console (never from the command line, which other users can see).
  */
 public final class AccountTool {
 
@@ -25,6 +27,11 @@ public final class AccountTool {
     }
 
     public static void main(String[] args) throws Exception {
+        boolean fromStdin = false;
+        if (args.length > 0 && args[0].equals("--password-stdin")) {
+            fromStdin = true;
+            args = Arrays.copyOfRange(args, 1, args.length);
+        }
         String appendTo = null;
         int n = args.length;
         if (n >= 2 && args[n - 2].equals("--append")) {
@@ -32,17 +39,21 @@ public final class AccountTool {
             args = java.util.Arrays.copyOf(args, n - 2);
         }
         Console console = System.console();
-        if (console == null) {
+        if (console == null && !fromStdin) {
             System.err.println("Run this tool in a terminal (the password is read without echo).");
             System.exit(2);
         }
         boolean clientHashOnly = args.length == 1 && args[0].equals("--client-hash");
         if (!clientHashOnly && (args.length < 2 || args.length > 3)) {
-            System.err.println("Usage: AccountTool <login> <ROLE> [institution] | --client-hash");
+            System.err.println("Usage: AccountTool [--password-stdin] <login> <ROLE> [institution] [--append <file>] | --client-hash");
             System.exit(2);
         }
-        char[] password = console.readPassword("Password: ");
-        if (!clientHashOnly) {
+        char[] password = fromStdin ? readLine() : console.readPassword("Password: ");
+        if (password == null || password.length == 0) {
+            System.err.println("Empty password.");
+            System.exit(1);
+        }
+        if (!clientHashOnly && !fromStdin) {
             char[] confirm = console.readPassword("Again: ");
             if (!Arrays.equals(password, confirm)) {
                 System.err.println("Passwords differ.");
@@ -67,6 +78,13 @@ public final class AccountTool {
                     java.nio.file.StandardOpenOption.APPEND);
             System.out.println("Account " + args[0] + " appended to " + appendTo);
         }
+    }
+
+    private static char[] readLine() throws java.io.IOException {
+        java.io.BufferedReader in = new java.io.BufferedReader(
+                new java.io.InputStreamReader(System.in, StandardCharsets.UTF_8));
+        String line = in.readLine();
+        return line == null ? null : line.toCharArray();
     }
 
     /** SHA3-224 of the UTF-8 password, lowercase hex: what the client sends as "password". */
