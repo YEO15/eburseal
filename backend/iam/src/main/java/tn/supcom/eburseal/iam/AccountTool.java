@@ -1,0 +1,68 @@
+package tn.supcom.eburseal.iam;
+
+import java.io.Console;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
+import java.util.HexFormat;
+
+/**
+ * Administration tool: prints one line of the account file
+ * ({@code login:ROLE:institution:$argon2id$...}) for a password typed without echo.
+ *
+ * <p>The stored value is Argon2id(SHA3-224(password)), matching what the client sends.
+ * Usage: {@code java ... tn.supcom.eburseal.iam.AccountTool <login> <ROLE> [institution]}
+ * or {@code ... AccountTool --client-hash} to print SHA3-224(password) for API tests.
+ */
+public final class AccountTool {
+
+    private AccountTool() {
+    }
+
+    public static void main(String[] args) throws Exception {
+        Console console = System.console();
+        if (console == null) {
+            System.err.println("Run this tool in a terminal (the password is read without echo).");
+            System.exit(2);
+        }
+        boolean clientHashOnly = args.length == 1 && args[0].equals("--client-hash");
+        if (!clientHashOnly && (args.length < 2 || args.length > 3)) {
+            System.err.println("Usage: AccountTool <login> <ROLE> [institution] | --client-hash");
+            System.exit(2);
+        }
+        char[] password = console.readPassword("Password: ");
+        if (!clientHashOnly) {
+            char[] confirm = console.readPassword("Again: ");
+            if (!Arrays.equals(password, confirm)) {
+                System.err.println("Passwords differ.");
+                System.exit(1);
+            }
+            Arrays.fill(confirm, '\0');
+        }
+        String clientHash = clientHash(password);
+        Arrays.fill(password, '\0');
+        if (clientHashOnly) {
+            System.out.println(clientHash);
+            return;
+        }
+        String institution = args.length == 3 ? args[2] : "";
+        String stored = new PasswordHasher().hash(clientHash.getBytes(StandardCharsets.US_ASCII));
+        System.out.println(args[0] + ":" + args[1] + ":" + institution + ":" + stored);
+    }
+
+    /** SHA3-224 of the UTF-8 password, lowercase hex: what the client sends as "password". */
+    public static String clientHash(char[] password) throws NoSuchAlgorithmException {
+        ByteBuffer encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(password));
+        byte[] utf8 = new byte[encoded.remaining()];
+        encoded.get(utf8);
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA3-224").digest(utf8));
+        } finally {
+            Arrays.fill(utf8, (byte) 0);
+            Arrays.fill(encoded.array(), (byte) 0);
+        }
+    }
+}

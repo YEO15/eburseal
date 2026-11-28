@@ -38,6 +38,15 @@
             <groupId>tn.supcom.eburseal</groupId>
             <artifactId>moteur</artifactId>
         </dependency>
+        <dependency>
+            <groupId>tn.supcom.eburseal</groupId>
+            <artifactId>iam</artifactId>
+        </dependency>
+        <!-- JSON-P implementation for unit tests (WildFly provides it at runtime) -->
+        <dependency>
+            <groupId>org.eclipse.parsson</groupId>
+            <artifactId>parsson</artifactId>
+        </dependency>
     </dependencies>
 
     <build>
