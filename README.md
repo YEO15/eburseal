@@ -1,6 +1,6 @@
 # EburSeal
 
-**Le sceau invisible des diplômes ivoiriens** — plateforme PWA de délivrance et de vérification de diplômes infalsifiables.
+**Le sceau invisible des diplômes ivoiriens** — plateforme web de délivrance et de vérification de diplômes infalsifiables.
 
 > *Ebur* : « ivoire » en latin, racine d'« Éburnie », nom poétique de la Côte d'Ivoire. *Seal* : le sceau.
 
@@ -37,16 +37,18 @@ par son vrai titulaire**.
 | Couche | Technologie |
 |---|---|
 | Serveur | **Jakarta EE 11** sur **WildFly 42**, **Java 25** |
-| Client | SPA React + TypeScript (Vite), **PWA** (vite-plugin-pwa) |
+| Client | Page HTML/CSS/JS pure, **sans Node.js ni npm** (consigne de l'encadrant : surface d'attaque réduite), servie par WildFly avec une CSP stricte |
 | Documents | Apache PDFBox (rastérisation), moteur DCT 8×8 (filigrane, sceau, empreinte) |
 | Données | PostgreSQL |
-| CI | GitHub Actions : build, tests, SCA, recherche de secrets |
+| Authentification | Argon2id (serveur) sur SHA3-224 (client), jetons **PASETO v4.public** de 15 min, `@RolesAllowed` appliqué |
+| CI | GitHub Actions : build, tests, SCA, recherche de secrets, contrôles du front sans Node, CodeQL |
 
 ## Structure du dépôt
 
 ```
-backend/     Projet Maven multi-modules : commun, crypto, moteur, banc, api (WAR Jakarta EE 11, API REST sous /api)
-frontend/    SPA PWA
+backend/     Projet Maven multi-modules : commun, crypto, moteur, banc, iam, api (WAR Jakarta EE 11, API REST sous /api)
+frontend/    Page de vérification statique (index.html, style.css, app.js), sans Node.js
+deploy/      Scripts WildFly (jboss-cli) : hôtes, API, TLS 1.3, sécurité
 docs/        PDF remis + sources (docs/src) pour régénérer les documents
 .github/     CI, modèles d'issues (feature, abuse-story, security-story), modèle de PR
 ```
@@ -60,9 +62,21 @@ cp backend/api/target/api-1.0.war $WILDFLY_HOME/standalone/deployments/
 $WILDFLY_HOME/bin/standalone.sh
 curl -k https://localhost:8443/api-1.0/api/info       # {"application":"EburSeal","status":"up"}
 
-# Front-end (Node 22)
-cd frontend && npm ci && npm run dev
+# Front-end : aucun build, ce sont des fichiers statiques.
+# Copier le contenu de frontend/ dans le dossier servi par WildFly (propriété host.path de add-host.cli).
 ```
+
+## État actuel (28/11/2026)
+
+| Fonction | Endpoint | Accès | Statut |
+|---|---|---|---|
+| Vérifier un diplôme | `POST /api/verify` | Public | ✅ Signature Ed25519 sur JCS, verdict *fail-closed* (AUTHENTIC / FORGED / UNDETERMINED), réponse limitée au verdict |
+| Émettre un diplôme | `POST /api/diplomas` | ISSUER authentifié | ✅ L'établissement vient du jeton, jamais de la requête |
+| Se connecter | `POST /api/auth/login` | Public | ✅ Même 401 pour compte inconnu ou mot de passe faux, limitation (429) |
+| Corps de requête mal formé | tous | — | ✅ 400 générique RFC 9457, aucun détail interne |
+| Production | `https://www.eburseal.me` | — | 🟡 TLS 1.3 seul, HSTS, CAA, SSL Labs A ; API pas encore déployée (attente de la clé de signature en credential store, A3) |
+
+Limites connues : clés de signature générées en mémoire au démarrage (A3), comptes dans un fichier hors dépôt (B2, PostgreSQL), moteur de dissimulation non commencé (B3).
 
 ## Démarche de sécurité
 
