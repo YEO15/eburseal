@@ -32,7 +32,7 @@ public class AuthorizationFailureMapper implements ExceptionMapper<ForbiddenExce
         return problem(Response.Status.FORBIDDEN).build();
     }
 
-    static Response.ResponseBuilder problem(Response.Status status) {
+    public static Response.ResponseBuilder problem(Response.Status status) {
         String body = "{\"type\":\"about:blank\",\"title\":\"" + status.getReasonPhrase()
                 + "\",\"status\":" + status.getStatusCode() + "}";
         return Response.status(status).type(PROBLEM).entity(body);
