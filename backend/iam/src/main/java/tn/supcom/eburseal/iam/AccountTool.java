@@ -14,8 +14,10 @@ import java.util.HexFormat;
  * ({@code login:ROLE:institution:$argon2id$...}) for a password typed without echo.
  *
  * <p>The stored value is Argon2id(SHA3-224(password)), matching what the client sends.
- * Usage: {@code java ... tn.supcom.eburseal.iam.AccountTool <login> <ROLE> [institution]}
+ * Usage: {@code java ... tn.supcom.eburseal.iam.AccountTool <login> <ROLE> [institution] [--append <file>]}
  * or {@code ... AccountTool --client-hash} to print SHA3-224(password) for API tests.
+ * Use {@code --append} rather than a shell redirection: a redirected output hides the
+ * console, and the password could not be read without echo.
  */
 public final class AccountTool {
 
@@ -23,6 +25,12 @@ public final class AccountTool {
     }
 
     public static void main(String[] args) throws Exception {
+        String appendTo = null;
+        int n = args.length;
+        if (n >= 2 && args[n - 2].equals("--append")) {
+            appendTo = args[n - 1];
+            args = java.util.Arrays.copyOf(args, n - 2);
+        }
         Console console = System.console();
         if (console == null) {
             System.err.println("Run this tool in a terminal (the password is read without echo).");
@@ -50,7 +58,15 @@ public final class AccountTool {
         }
         String institution = args.length == 3 ? args[2] : "";
         String stored = new PasswordHasher().hash(clientHash.getBytes(StandardCharsets.US_ASCII));
-        System.out.println(args[0] + ":" + args[1] + ":" + institution + ":" + stored);
+        String line = args[0] + ":" + args[1] + ":" + institution + ":" + stored;
+        if (appendTo == null) {
+            System.out.println(line);
+        } else {
+            java.nio.file.Files.writeString(java.nio.file.Path.of(appendTo), line + System.lineSeparator(),
+                    StandardCharsets.US_ASCII, java.nio.file.StandardOpenOption.CREATE,
+                    java.nio.file.StandardOpenOption.APPEND);
+            System.out.println("Account " + args[0] + " appended to " + appendTo);
+        }
     }
 
     /** SHA3-224 of the UTF-8 password, lowercase hex: what the client sends as "password". */
