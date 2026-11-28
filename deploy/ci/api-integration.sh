@@ -3,8 +3,8 @@
 # "integration" against a real WildFly, and usable by hand against any environment.
 #
 # Usage: API=https://host:port/<context>/api PASSWORD=<test password> deploy/ci/api-integration.sh
-#   Accounts expected (created by the CI job): issuer "ci-issuer" (ISSUER, supcom) and
-#   user "ci-user" (UTILISATEUR), both with $PASSWORD.
+#   Accounts expected (created by the CI job): issuer "ci-issuer" (ISSUER, supcom),
+#   user "ci-user" (UTILISATEUR) and issuer "ci-esatic" (ISSUER, esatic), all with $PASSWORD.
 #   INSECURE=1 accepts a self-signed certificate (local WildFly in CI only).
 #
 # Each check prints PASS/FAIL; the script exits with 1 if any check failed.
@@ -77,6 +77,9 @@ call POST /diplomas "$ISSUE" "$USER_TOKEN";                 expect "issue with U
 call POST /diplomas "$ISSUE" "${ISSUER_TOKEN%?}A";          expect "issue with tampered token" 401
 call POST /diplomas "$ISSUE" "v4.local.AAAA";               expect "issue with v4.local token" 401
 call POST /diplomas "$ISSUE" "eyJhbGciOiJub25lIn0.e30.";    expect "issue with JWT alg=none" 401
+call POST /auth/login "{\"login\":\"ci-esatic\",\"password\":\"$HASH\"}"; expect "login issuer of another institution" 200
+ESATIC_TOKEN=$(jq -r .access_token <<<"$BODY_OUT")
+call POST /diplomas "$ISSUE" "$ESATIC_TOKEN";               expect "issue for another institution (impersonation)" 403
 
 echo "== Vertical flow: issue -> verify -> tamper -> verify"
 call POST /diplomas "$ISSUE" "$ISSUER_TOKEN";               expect "issue with ISSUER role" 201
@@ -87,6 +90,15 @@ call POST /verify "$DIPLOMA";                               expect "verify genui
 TAMPERED=$(jq -c '.year = 2025' <<<"$DIPLOMA")
 call POST /verify "$TAMPERED";                              expect "verify tampered diploma" 200
 [ "$(jq -r .verdict <<<"$BODY_OUT")" = "FORGED" ] && pass "tampered diploma is FORGED" || fail "tampered diploma not FORGED: $BODY_OUT"
+
+echo "== Malformed bodies (C2): generic 400, no internal details"
+call POST /verify '{"diplomaId":';                          expect "verify, malformed JSON" 400
+no_leak "verify, malformed JSON"
+grep -qi '^content-type: application/problem+json' <<<"$HEADERS_OUT" && pass "400 is an RFC 9457 problem" || fail "400 is not application/problem+json"
+call POST /verify "$DIPLOMA x";                             expect "verify, trailing data after the object" 400
+call POST /verify "$(jq -c '. + {admin: true}' <<<"$DIPLOMA")"; expect "verify, unknown field" 400
+call POST /diplomas '{"holderRef":"x"' "$ISSUER_TOKEN";     expect "issue, malformed JSON" 400
+no_leak "issue, malformed JSON"
 
 echo "== Brute force"
 for _ in 1 2 3 4 5; do call POST /auth/login "{\"login\":\"ci-target\",\"password\":\"$WRONG\"}"; done
