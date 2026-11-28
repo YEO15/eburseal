@@ -95,7 +95,7 @@ jobs:
           echo "PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
           BCPROV=$(ls ~/.m2/repository/org/bouncycastle/bcprov-jdk18on/*/bcprov-jdk18on-*.jar | head -1)
           CP="backend/iam/target/classes:$BCPROV"
-          for account in "ci-issuer ISSUER supcom" "ci-user UTILISATEUR"; do
+          for account in "ci-issuer ISSUER supcom" "ci-user UTILISATEUR" "ci-esatic ISSUER esatic"; do
             printf '%s\n' "$PASSWORD" | java -cp "$CP" tn.supcom.eburseal.iam.AccountTool \
               --password-stdin $account --append "$RUNNER_TEMP/users.txt"
           done
