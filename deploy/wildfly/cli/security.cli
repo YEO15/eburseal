@@ -1,0 +1,23 @@
+# security.cli — WildFly side of A2 authentication (Jakarta Security + PASETO). Relançable.
+# Usage : jboss-cli --connect --file=security.cli --properties=<env>/security.properties
+#   security.users.file : absolute path of the account file (outside the repository;
+#                         one line per account, see UserDirectory). Temporary until B2.
+
+set usersFile=`:resolve-expression(expression=${security.users.file})`
+
+# 1. Let the application's HttpAuthenticationMechanism decide who the caller is.
+#    With integrated-jaspi=true (default), Elytron re-checks the caller against its own
+#    user store (ApplicationDomain) and refuses our token users: "ELY01177 Authorization failed".
+/subsystem=undertow/application-security-domain=other:write-attribute(name=integrated-jaspi,value=false)
+
+# 2. Never show a stack trace in an error page (default "local-only" still leaks it
+#    to requests coming from the machine itself, e.g. through a local proxy).
+/subsystem=undertow/servlet-container=default:write-attribute(name=stack-trace-on-error,value=none)
+
+# 3. Account file location, read by the application at startup.
+if (outcome != success) of /system-property=eburseal.users.file:read-resource
+    /system-property=eburseal.users.file:add(value=$usersFile)
+end-if
+/system-property=eburseal.users.file:write-attribute(name=value,value=$usersFile)
+
+reload

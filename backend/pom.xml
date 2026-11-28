@@ -17,6 +17,7 @@
         <module>crypto</module>
         <module>moteur</module>
         <module>banc</module>
+        <module>iam</module>
         <module>api</module>
     </modules>
 
@@ -27,6 +28,10 @@
         <junit.version>5.12.2</junit.version>
         <!-- SR-TST-02 : version figée (un appel sans version prendrait la dernière publiée) -->
         <dependency-check.version>13.0.0</dependency-check.version>
+        <!-- A2: Argon2id (lightweight API, no JCE provider registration) -->
+        <bouncycastle.version>1.87</bouncycastle.version>
+        <!-- JSON-P implementation for unit tests only (WildFly provides it at runtime) -->
+        <parsson.version>1.1.9</parsson.version>
     </properties>
 
     <!-- Versions déclarées une seule fois ; chaque module choisit ce qu'il utilise -->
@@ -46,6 +51,22 @@
                 <groupId>tn.supcom.eburseal</groupId>
                 <artifactId>moteur</artifactId>
                 <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>tn.supcom.eburseal</groupId>
+                <artifactId>iam</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.bouncycastle</groupId>
+                <artifactId>bcprov-jdk18on</artifactId>
+                <version>${bouncycastle.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.eclipse.parsson</groupId>
+                <artifactId>parsson</artifactId>
+                <version>${parsson.version}</version>
+                <scope>test</scope>
             </dependency>
             <dependency>
                 <groupId>jakarta.platform</groupId>

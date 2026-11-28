@@ -45,7 +45,7 @@ class DiplomaEndpointsTest {
 
     @Test
     void genuineDiplomaIsAuthentic() throws Exception {
-        assertEquals("AUTHENTIC", verify.verify(issue()).get("verdict"));
+        assertEquals("AUTHENTIC", verify.answer(issue()).get("verdict"));
     }
 
     @Test
@@ -53,18 +53,18 @@ class DiplomaEndpointsTest {
         IssuedDiploma d = issue();
         IssuedDiploma forged = new IssuedDiploma(d.diplomaId(), d.institution(), d.holderRef(),
                 "Master", d.year(), d.kid(), d.signature());
-        assertEquals("FORGED", verify.verify(forged).get("verdict"));
+        assertEquals("FORGED", verify.answer(forged).get("verdict"));
     }
 
     @Test
     void emptyBodyIsUndetermined() {
-        assertEquals("UNDETERMINED", verify.verify(null).get("verdict"));
+        assertEquals("UNDETERMINED", verify.answer(null).get("verdict"));
     }
 
     /** Minimisation: the answer never echoes diploma data. */
     @Test
     void answerContainsOnlyTheVerdict() throws Exception {
-        Map<String, String> answer = verify.verify(issue());
+        Map<String, String> answer = verify.answer(issue());
         assertEquals(Set.of("verdict"), answer.keySet());
     }
 
@@ -75,6 +75,6 @@ class DiplomaEndpointsTest {
         DiplomaKeys restarted = new DiplomaKeys();
         restarted.init();
         verify.keys = restarted;
-        assertNotEquals("AUTHENTIC", verify.verify(old).get("verdict"));
+        assertNotEquals("AUTHENTIC", verify.answer(old).get("verdict"));
     }
 }

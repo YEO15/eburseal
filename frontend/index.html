@@ -1,14 +1,28 @@
 <!doctype html>
 <html lang="fr">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#14325C" />
-    <link rel="icon" type="image/png" href="/icon-192.png" />
-    <title>EburSeal</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>EburSeal — Vérifier un diplôme</title>
+  <link rel="icon" type="image/png" href="/icon-192.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>EburSeal</h1>
+    <p class="tagline">Le sceau invisible des diplômes ivoiriens.</p>
+
+    <section aria-labelledby="verify-title">
+      <h2 id="verify-title">Vérifier un diplôme</h2>
+      <form id="verify-form" novalidate>
+        <label for="diploma">Collez ici le diplôme numérique (format JSON) :</label>
+        <textarea id="diploma" rows="10" maxlength="4096" spellcheck="false" autocomplete="off" required></textarea>
+        <button type="submit" id="verify-button">Vérifier</button>
+      </form>
+      <p id="result" role="status" aria-live="polite" hidden></p>
+    </section>
+  </main>
+</body>
 </html>
