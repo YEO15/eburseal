@@ -6,6 +6,7 @@
 #     env-dir : directory of the environment's .properties, kept OUTSIDE the repository
 #               (prod: /opt/eburseal/env/prod ; dev: deploy/wildfly/env/dev, git-ignored)
 #               required: tls, default-host, api, security ; optional: admin-host
+#               (A3: no password in them: secrets live in the Elytron credential store)
 #     api-war : the API archive built by Maven (backend/api/target/api-1.0.war)
 #     www-dir : optional, built PWA to publish (copied into default.path)
 #   Environment: JBOSS_HOME (default /opt/wildfly)
@@ -36,17 +37,25 @@ cli() {
         "$JBOSS_HOME/bin/jboss-cli.sh" --connect "$@"
     fi
 }
-prop() { grep -E "^$2=" "$ENV_DIR/$1.properties" | head -1 | cut -d= -f2-; }
+# Value of a key in a .properties file; empty (not an error) when the key is absent.
+prop() { { grep -E "^$2=" "$ENV_DIR/$1.properties" || true; } | head -1 | cut -d= -f2-; }
 
 step "1. Checks"
 [ -x "$JBOSS_HOME/bin/jboss-cli.sh" ] || die "WildFly not found in $JBOSS_HOME"
 for p in tls default-host api security; do
     [ -f "$ENV_DIR/$p.properties" ] || die "missing $ENV_DIR/$p.properties"
 done
-# The environment directory holds a password (tls) and paths: it must not be world-readable.
+# The environment directory holds paths (and, before A3, a password): never world-readable.
 if [ -n "$(find "$ENV_DIR" -maxdepth 1 -name '*.properties' -perm /o+r 2>/dev/null)" ]; then
     die "$ENV_DIR has world-readable .properties (chmod 600 / 640 them)"
 fi
+# jboss-cli runs as the WildFly account: it must be able to read every .properties
+# (otherwise the configuration stops half-way with "Permission denied").
+for f in "$ENV_DIR"/*.properties; do
+    if [ "$(id -u)" -eq 0 ] && [ -n "$owner" ] && [ "$owner" != root ]; then
+        runuser -u "$owner" -- test -r "$f" || die "$owner cannot read $f (chown root:$owner, chmod 640)"
+    fi
+done
 [ -f "$WAR" ] || die "WAR not found: $WAR"
 expected_war="$(prop api api.name)-$(prop api api.version).war"
 [ "$(basename "$WAR")" = "$expected_war" ] || die "WAR must be named $expected_war (api.properties)"
@@ -57,7 +66,22 @@ echo "WAR       : $WAR"
 echo "WAR sha256: $(sha256sum "$WAR" | cut -d' ' -f1)"
 echo "Commit    : $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
-step "2. Static site (PWA)"
+step "2. Secrets (Elytron credential store, A3)"
+# The keystore password must not stay in clear in tls.properties: if it is still there
+# (installation before A3), it is moved into the credential store once.
+legacy=$(prop tls tls.keystore.password)
+migrated=0
+if [ -n "$legacy" ]; then
+    migrated=1
+    printf '%s' "$legacy" | JBOSS_HOME="$JBOSS_HOME" "$REPO/deploy/wildfly/secrets.sh" --keystore-password-stdin
+    unset legacy
+    echo "WARNING: tls.keystore.password is now in the credential store."
+    echo "         Delete that line from $ENV_DIR/tls.properties."
+else
+    JBOSS_HOME="$JBOSS_HOME" "$REPO/deploy/wildfly/secrets.sh"
+fi
+
+step "3. Static site (PWA)"
 # Before the server configuration: WildFly's file handler for default.path fails at
 # reload if the directory does not exist yet (the site would then answer 404).
 WWW_TARGET=$(prop default-host default.path)
@@ -73,7 +97,7 @@ fi
 # Read-only for WildFly: a flaw in the server cannot rewrite the site.
 chmod -R a+rX,go-w "$WWW_TARGET"
 
-step "3. Server configuration (TLS 1.3, hosts, security headers, authentication)"
+step "4. Server configuration (TLS 1.3, hosts, security headers, authentication)"
 cli --file="$CLI_DIR/tls.cli"          --properties="$ENV_DIR/tls.properties"
 cli --file="$CLI_DIR/default-host.cli" --properties="$ENV_DIR/default-host.properties"
 cli --file="$CLI_DIR/add-api.cli"      --properties="$ENV_DIR/api.properties"
@@ -82,10 +106,19 @@ if [ -f "$ENV_DIR/admin-host.properties" ]; then
 fi
 cli --file="$CLI_DIR/security.cli"     --properties="$ENV_DIR/security.properties"
 
-step "4. API"
+if [ "$migrated" = 1 ]; then
+    # The old configuration snapshots still hold the clear password: delete them (WildFly
+    # keeps writing new ones, which only contain the encrypted value).
+    find "$JBOSS_HOME/standalone/configuration/standalone_xml_history" -mindepth 1 -maxdepth 1 \
+         ! -name current -exec rm -rf {} + 2>/dev/null || true
+    echo "Old configuration snapshots (clear keystore password) deleted."
+    echo "Recommended: also change the keystore password (it was readable before A3)."
+fi
+
+step "5. API"
 cli --command="deploy $WAR --force"
 
-step "5. Smoke test"
+step "6. Smoke test"
 domain=$(prop default-host default.domains)
 port=$(prop default-host default.https.port)
 suffix=$([ "$port" = 443 ] && echo "" || echo ":$port")

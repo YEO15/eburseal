@@ -109,6 +109,10 @@ jobs:
           done
           echo "security.users.file=$RUNNER_TEMP/users.txt" > "$RUNNER_TEMP/security.properties"
           "$W/bin/jboss-cli.sh" --connect --file=deploy/wildfly/cli/security.cli --properties="$RUNNER_TEMP/security.properties"
+          # A3 : coffre de secrets + clés de signature (sans elles, l'API refuse de démarrer)
+          JBOSS_HOME="$W" bash deploy/wildfly/secrets.sh
+          "$W/bin/jboss-cli.sh" --connect --command=reload
+          sleep 5
           cp backend/api/target/api-1.0.war "$W/standalone/deployments/"
           for _ in $(seq 60); do
             [ -f "$W/standalone/deployments/api-1.0.war.deployed" ] && exit 0
@@ -121,6 +125,21 @@ jobs:
           API: https://localhost:8443/api-1.0/api
           INSECURE: "1"   # certificat auto-signé du WildFly local de la CI uniquement
         run: bash deploy/ci/api-integration.sh
+      - name: Persistance des clés (A3) — diplôme et jeton valides après redémarrage
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+        run: |
+          W="$RUNNER_TEMP/wildfly-$WILDFLY_VERSION"
+          bash deploy/ci/persistence-check.sh issue "$RUNNER_TEMP/a3"
+          "$W/bin/jboss-cli.sh" --connect --command=shutdown
+          sleep 3
+          "$W/bin/standalone.sh" >> "$RUNNER_TEMP/wildfly.log" 2>&1 &
+          for _ in $(seq 60); do
+            curl -sk -o /dev/null -w '%{http_code}' "$API/info" 2>/dev/null | grep -q 200 && break
+            sleep 2
+          done
+          bash deploy/ci/persistence-check.sh verify "$RUNNER_TEMP/a3"
       - name: Journal du serveur (en cas d'échec)
         if: failure()
         run: tail -n 200 "$RUNNER_TEMP/wildfly.log"
