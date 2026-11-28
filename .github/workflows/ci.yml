@@ -68,22 +68,26 @@ jobs:
           fail-on-severity: high
 
   frontend:
-    name: Front-end (PWA)
+    name: Front-end (static, no Node.js)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-        working-directory: frontend
-      - run: npm run build
-        working-directory: frontend
-      - name: SCA npm (SR-TST-02)
-        run: npm audit --audit-level=high
-        working-directory: frontend
+      - name: Static front-end checks (no Node.js, strict CSP rules)
+        run: |
+          fail=0
+          if git ls-files | grep -E '(^|/)(package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|node_modules/)'; then
+            echo "::error::Node.js / npm files are forbidden"; fail=1
+          fi
+          if grep -nE '<script>|<script[^>]*>[^<]|\sstyle=|\son[a-z]+=' frontend/*.html; then
+            echo "::error::Inline script, inline style or inline event handler found"; fail=1
+          fi
+          if grep -nE 'innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function|localStorage|sessionStorage' frontend/*.js; then
+            echo "::error::Dangerous DOM sink or browser storage found"; fail=1
+          fi
+          if grep -nE 'https?://' frontend/*.html frontend/*.css; then
+            echo "::error::External resource found"; fail=1
+          fi
+          exit $fail
 
   secrets:
     name: Recherche de secrets (SR-TST-05)
