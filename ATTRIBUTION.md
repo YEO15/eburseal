@@ -2,7 +2,7 @@
 
 Ce document doit être obligatoirement complété, signé numériquement par chaque membre de l'équipe, et maintenu à jour à la racine du dépôt GitHub à chaque jalon.
 
-> **Jalons couverts :** Phase 1 — Spécification & conception (tags `v0.2-ch2`, `v0.2.1-ch2`) ; Phase 2 — Conception sécurisée (cahier conceptuel v1.0), mise à jour du 15/11/2026 ; Sprint de rattrapage du 27–28/11/2026 — B1 (flux émission → vérification), F1 (suppression de Node.js), C2 (erreurs génériques), A2 (authentification), mise à jour du 28/11/2026.
+> **Jalons couverts :** Phase 1 — Spécification & conception (tags `v0.2-ch2`, `v0.2.1-ch2`) ; Phase 2 — Conception sécurisée (cahier conceptuel v1.0), mise à jour du 15/11/2026 ; Sprint de rattrapage du 27–28/11/2026 — B1 (flux émission → vérification), F1 (suppression de Node.js), C2 (erreurs génériques), A2 (authentification), mise à jour du 28/11/2026 ; B2 (persistance PostgreSQL, anti-IDOR), C2 global (gestion d'erreurs), A3 (coffre de secrets), mise à jour du 29/11/2026.
 
 ---
 
@@ -51,6 +51,9 @@ Conformément aux directives de l'atelier, l'usage de l'IA (ChatGPT, Claude, Git
 | **C2 — Erreurs génériques (400 RFC 9457)** (T. D. Yeo) | Claude Opus 5.5 (Anthropic) | ~85 % | Faille trouvée par **O. Yacouba** (#24) : 500 avec détails internes. Correction (lecture stricte du JSON) et tests d'attaque rédigés par l'IA. **Un des tests a révélé un second trou** (texte accepté après l'objet JSON), corrigé dans la même PR. T. D. Yeo : exécution et lecture des résultats, PR #29. Prompts : le constat de Yacouba transmis tel quel, puis les sorties de test en échec collées pour diagnostic. |
 | **Revue croisée A2 (#24, #25)** (T. D. Yeo) | Claude Opus 5.5 (Anthropic) | ~70 % | L'IA a analysé les 33 fichiers et expliqué chaque composant (Argon2id, PASETO v4, mécanisme Bearer). T. D. Yeo a vérifié l'ordre approbation → fusion dans l'historique et publié l'approbation avec 5 remarques non bloquantes (`LoginThrottle.clear()`, verrouillage de compte, `getRemoteAddr()`, droits du fichier de comptes, révocation des jetons). Prompt : *« Vérifie si Yacouba a fait ce qu'il devait faire »*. |
 | **Contrôle de la mise en production** (T. D. Yeo) | Claude Opus 5.5 (Anthropic) | ~50 % | Rapport SSL Labs et DNS fournis par T. D. Yeo ; l'IA a relevé 3 points transmis à O. Yacouba (`preload` HSTS à retirer, renouvellement DNS-01 du certificat *wildcard*, adresse `iodef` personnelle). |
+| **Contrôles d'intégration C2 et usurpation (#36)** (T. D. Yeo) | Claude Opus 5.5 (Anthropic) | ~85 % | Reprise des 2 suggestions faites par T. D. Yeo dans sa relecture de #31 ; tests rédigés par l'IA (compte `ci-esatic`, corps mal formés, `problem+json`), exécutés en CI sur un vrai WildFly. |
+| **B2 — Persistance et anti-IDOR** (T. D. Yeo) | Claude Opus 5.5 (Anthropic) | ~85 % | L'IA a proposé le découpage (schéma inerte, puis code, puis infrastructure) et rédigé schéma, entité, règle d'accès, repository, endpoint et infrastructure CI (PostgreSQL, `datasource.cli`, mot de passe dans le coffre A3), étape par étape avec explication. T. D. Yeo a exécuté chaque étape et ouvert #40 (fermée, incluse dans #41) et #41. **Relecture d'O. Yacouba : 4 corrections justifiées** (trigger contre la « résurrection » d'un diplôme révoqué, panne BD masquée par un `catch` trop large, option inconnue acceptée par `secrets.sh`, mot de passe visible dans `ps`), appliquées dans `fe0627e`. **Erreur introduite pendant la correction** (définition de `die()` supprimée dans `secrets.sh`) non détectée par la vérification de l'IA, signalée par O. Yacouba. Prompts : *« Continuons avec B2 »* ; *« Travaillons, nous devons reprendre notre première position du classement »* ; *« Allons pas à pas »*. |
+| **C2 global — Gestion d'erreurs** (T. D. Yeo) | Claude Opus 5.5 (Anthropic) | ~90 % | Tâche confiée par O. Yacouba dans sa répartition C1/C2 ; `ProblemDetails` et `GlobalExceptionMapper` rédigés par l'IA, avec tests unitaires et tests d'intégration (404, 405 + `Allow`, 415). T. D. Yeo : exécution, PR #43. Prompt : *« Est-ce possible de continuer à travailler sur la suite ? »* |
 | **A2 — Authentification, TLS 1.3, mise en production** (O. Yacouba) | *À compléter par O. Yacouba* | *—* | *À compléter par O. Yacouba (rôle de l'IA et prompts clés).* |
 | **Moteur de dissimulation** | — | 0 % | Non commencé (jalon J2). L'IA a seulement signalé une erreur de conception (LSB détruit par la compression JPEG → choix du domaine DCT). |
 
@@ -62,5 +65,5 @@ Conformément aux directives de l'atelier, l'usage de l'IA (ChatGPT, Claude, Git
 ## ✍️ 4. Signatures des membres
 En inscrivant votre nom ci-dessous dans le commit de validation, vous signez électroniquement ce document et vous engagez sur l'exactitude des informations fournies.
 
-* **YEO Tanna Daouda** : Engagé / 09/11/2026 — phase 2 : Engagé / 15/11/2026 — sprint du 28/11 : Engagé / 28/11/2026
+* **YEO Tanna Daouda** : Engagé / 09/11/2026 — phase 2 : Engagé / 15/11/2026 — sprint du 28/11 : Engagé / 28/11/2026 — sprint du 29/11 : Engagé / 29/11/2026
 * **OUATTARA Yacouba** : Engagé / 10/11/2026 — phase 2 : Engagé / 15/11/2026 

@@ -39,16 +39,18 @@ par son vrai titulaire**.
 | Serveur | **Jakarta EE 11** sur **WildFly 42**, **Java 25** |
 | Client | Page HTML/CSS/JS pure, **sans Node.js ni npm** (consigne de l'encadrant : surface d'attaque réduite), servie par WildFly avec une CSP stricte |
 | Documents | Apache PDFBox (rastérisation), moteur DCT 8×8 (filigrane, sceau, empreinte) |
-| Données | PostgreSQL |
 | Authentification | Argon2id (serveur) sur SHA3-224 (client), jetons **PASETO v4.public** de 15 min, `@RolesAllowed` appliqué |
-| CI | GitHub Actions : build, tests, SCA, recherche de secrets, contrôles du front sans Node, CodeQL |
+| Secrets | Coffre Elytron (*credential store*) : clés de signature, mot de passe du keystore et de la base stockés chiffrés (`${ENC::…}`), jamais en clair |
+| Base de données | PostgreSQL 17 + JPA : schéma appliqué par le propriétaire et seulement **validé** par l'application ; compte applicatif à moindre privilège (pas de `DELETE`, pas de DDL) |
+| CI | GitHub Actions : build, tests, SCA, recherche de secrets, contrôles du front sans Node, CodeQL, **tests d'attaque sur un vrai WildFly + PostgreSQL** |
 
 ## Structure du dépôt
 
 ```
 backend/     Projet Maven multi-modules : commun, crypto, moteur, banc, iam, api (WAR Jakarta EE 11, API REST sous /api)
 frontend/    Page de vérification statique (index.html, style.css, app.js), sans Node.js
-deploy/      Scripts WildFly (jboss-cli) : hôtes, API, TLS 1.3, sécurité
+deploy/      Scripts WildFly (jboss-cli) : hôtes, API, TLS 1.3, sécurité, secrets, base de données ;
+             db/schema.sql (schéma PostgreSQL) ; ci/ (tests d'intégration) ; deploy.sh (déploiement en une commande)
 docs/        PDF remis + sources (docs/src) pour régénérer les documents
 .github/     CI, modèles d'issues (feature, abuse-story, security-story), modèle de PR
 ```
@@ -66,17 +68,20 @@ curl -k https://localhost:8443/api-1.0/api/info       # {"application":"EburSeal
 # Copier le contenu de frontend/ dans le dossier servi par WildFly (propriété host.path de add-host.cli).
 ```
 
-## État actuel (28/11/2026)
+## État actuel (29/11/2026)
 
 | Fonction | Endpoint | Accès | Statut |
 |---|---|---|---|
 | Vérifier un diplôme | `POST /api/verify` | Public | ✅ Signature Ed25519 sur JCS, verdict *fail-closed* (AUTHENTIC / FORGED / UNDETERMINED), réponse limitée au verdict |
-| Émettre un diplôme | `POST /api/diplomas` | ISSUER authentifié | ✅ L'établissement vient du jeton, jamais de la requête |
+| Émettre un diplôme | `POST /api/diplomas` | ISSUER authentifié | ✅ L'établissement vient du jeton, jamais de la requête ; le diplôme est **enregistré avant d'être remis** (201 + `Location`) |
+| Relire un diplôme émis | `GET /api/diplomas/{id}` | ISSUER du même établissement | ✅ Anti-IDOR : même 404 pour un diplôme inconnu ou d'un autre établissement (pas d'oracle d'existence) |
 | Se connecter | `POST /api/auth/login` | Public | ✅ Même 401 pour compte inconnu ou mot de passe faux, limitation (429) |
 | Corps de requête mal formé | tous | — | ✅ 400 générique RFC 9457, aucun détail interne |
-| Production | `https://www.eburseal.me` | — | 🟡 TLS 1.3 seul, HSTS, CAA, SSL Labs A ; API pas encore déployée (attente de la clé de signature en credential store, A3) |
+| Toute autre erreur | tous | — | ✅ Problème RFC 9457 ; erreur imprévue = 500 avec `correlationId`, détails uniquement dans le journal du serveur |
+| Révocation | (base de données) | — | 🟡 Colonne prête et révocation rendue **définitive** par un trigger ; endpoint de révocation à venir |
+| Production | `https://www.eburseal.me` | — | 🟡 TLS 1.3 seul, HSTS, CAA, SSL Labs A ; API pas encore déployée (base PostgreSQL de production à installer) |
 
-Limites connues : clés de signature générées en mémoire au démarrage (A3), comptes dans un fichier hors dépôt (B2, PostgreSQL), moteur de dissimulation non commencé (B3).
+Limites connues : comptes utilisateurs encore dans un fichier hors dépôt (migration vers PostgreSQL prévue) ; journal d'audit chaîné en cours (C1) ; moteur de dissimulation non commencé (B3).
 
 ## Démarche de sécurité
 
