@@ -13,6 +13,7 @@
     <persistence-unit name="eburseal" transaction-type="JTA">
         <jta-data-source>java:jboss/datasources/EburSealDS</jta-data-source>
         <class>tn.supcom.eburseal.persistence.DiplomaRecord</class>
+        <class>tn.supcom.eburseal.audit.AuditEvent</class>
         <exclude-unlisted-classes>true</exclude-unlisted-classes>
         <properties>
             <property name="jakarta.persistence.schema-generation.database.action" value="none"/>

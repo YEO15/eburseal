@@ -17,6 +17,7 @@
 #       eburseal.<name>.seed           ${ENC::...} encrypted expression (the private key)
 #     Existing keys are NEVER replaced: a new diploma key would make every issued diploma
 #     unverifiable (rotation = new kid + old public key in eburseal.diploma.previous).
+#     + eburseal.audit.key (${ENC::...}): HMAC key of the audit log (C1), also created once.
 #  4. optionally stores the keystore password as eburseal.tls.keystore.password (${ENC::...}),
 #     or the database password as eburseal.db.password (${ENC::...}).
 #
@@ -120,6 +121,16 @@ ensure_signing_key() {   # name kid-prefix
 echo "== Signing keys"
 ensure_signing_key diploma supcom
 ensure_signing_key token auth
+
+# C1: key of the audit log HMAC chain (32 random bytes). Created once, never replaced:
+# a new key would make every existing entry look forged.
+echo "== Audit key"
+if has_property eburseal.audit.key; then
+    echo "eburseal.audit.key: kept"
+else
+    openssl rand 32 | b64url | add_encrypted_property eburseal.audit.key
+    echo "eburseal.audit.key: CREATED (encrypted)"
+fi
 
 if [ "${1-}" = "--keystore-password-stdin" ]; then
     echo "== TLS keystore password"
