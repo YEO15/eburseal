@@ -1,0 +1,31 @@
+# datasource.cli — B2: PostgreSQL JDBC driver and the EburSeal datasource. Idempotent.
+# Usage: jboss-cli --connect --file=datasource.cli --properties=<env>/datasource.properties
+#   db.driver.path : absolute path of the PostgreSQL JDBC driver jar
+#   db.url         : JDBC URL, e.g. jdbc:postgresql://localhost:5432/eburseal
+#   db.user        : application account (eburseal_app: SELECT/INSERT, UPDATE of "revoked" only)
+# The password is NOT in the .properties: secrets.sh --db-password-stdin stores it encrypted
+# as eburseal.db.password (${ENC::...}); this script only refers to it, WildFly decrypts it.
+
+set drvPath=`:resolve-expression(expression=${db.driver.path})`
+set dbUrl=`:resolve-expression(expression=${db.url})`
+set dbUser=`:resolve-expression(expression=${db.user})`
+
+# The password must have been stored by secrets.sh: otherwise stop (never in clear).
+if (outcome != success) of /system-property=eburseal.db.password:read-resource
+    echo "ERROR: run deploy/wildfly/secrets.sh --db-password-stdin first"
+    /system-property=eburseal.db.password:read-attribute(name=value)
+end-if
+
+# 1. JDBC driver, deployed under a fixed name (the datasource refers to it)
+if (outcome != success) of /deployment=postgresql.jar:read-resource
+    deploy $drvPath --name=postgresql.jar
+end-if
+
+# 2. Datasource, with the JNDI name used by persistence.xml
+#    (password reference in quotes: passed as is to the server, which resolves it)
+if (outcome != success) of /subsystem=datasources/data-source=EburSealDS:read-resource
+    /subsystem=datasources/data-source=EburSealDS:add(jndi-name=java:jboss/datasources/EburSealDS,driver-name=postgresql.jar,connection-url=$dbUrl,user-name=$dbUser,credential-reference={clear-text="${eburseal.db.password}"})
+end-if
+# Re-run with other values (new host or account)
+/subsystem=datasources/data-source=EburSealDS:write-attribute(name=connection-url,value=$dbUrl)
+/subsystem=datasources/data-source=EburSealDS:write-attribute(name=user-name,value=$dbUser)

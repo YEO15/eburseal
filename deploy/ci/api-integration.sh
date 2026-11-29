@@ -5,6 +5,7 @@
 # Usage: API=https://host:port/<context>/api PASSWORD=<test password> deploy/ci/api-integration.sh
 #   Accounts expected (created by the CI job): issuer "ci-issuer" (ISSUER, supcom),
 #   user "ci-user" (UTILISATEUR) and issuer "ci-esatic" (ISSUER, esatic), all with $PASSWORD.
+#   Since B2 the API needs its PostgreSQL datasource (EburSealDS): issued diplomas are stored.
 #   INSECURE=1 accepts a self-signed certificate (local WildFly in CI only).
 #
 # Each check prints PASS/FAIL; the script exits with 1 if any check failed.
@@ -84,12 +85,27 @@ call POST /diplomas "$ISSUE" "$ESATIC_TOKEN";               expect "issue for an
 echo "== Vertical flow: issue -> verify -> tamper -> verify"
 call POST /diplomas "$ISSUE" "$ISSUER_TOKEN";               expect "issue with ISSUER role" 201
 DIPLOMA=$BODY_OUT
+ID=$(jq -r .diplomaId <<<"$DIPLOMA")
+grep -qiE "^location: .*/diplomas/$ID" <<<"$HEADERS_OUT" && pass "201 gives the Location of the stored diploma" || fail "201 without Location"
 call POST /verify "$DIPLOMA";                               expect "verify genuine diploma" 200
 [ "$(jq -r .verdict <<<"$BODY_OUT")" = "AUTHENTIC" ] && pass "genuine diploma is AUTHENTIC" || fail "genuine diploma not AUTHENTIC: $BODY_OUT"
 [ "$(jq -r 'keys|join(",")' <<<"$BODY_OUT")" = "verdict" ] && pass "verify answers the verdict only" || fail "verify leaks data: $BODY_OUT"
 TAMPERED=$(jq -c '.year = 2025' <<<"$DIPLOMA")
 call POST /verify "$TAMPERED";                              expect "verify tampered diploma" 200
 [ "$(jq -r .verdict <<<"$BODY_OUT")" = "FORGED" ] && pass "tampered diploma is FORGED" || fail "tampered diploma not FORGED: $BODY_OUT"
+
+echo "== Stored diplomas (B2): anti-IDOR / BOLA"
+call GET "/diplomas/$ID" "" "$ISSUER_TOKEN";                expect "read own institution's diploma" 200
+[ "$(jq -r .diploma.signature <<<"$BODY_OUT")" = "$(jq -r .signature <<<"$DIPLOMA")" ] && pass "stored diploma is the signed one" || fail "stored diploma differs: $BODY_OUT"
+[ "$(jq -r .revoked <<<"$BODY_OUT")" = "false" ] && pass "new diploma is not revoked" || fail "revoked flag wrong: $BODY_OUT"
+call GET "/diplomas/$ID" "" "$ESATIC_TOKEN";                expect "read another institution's diploma (IDOR)" 404
+FOREIGN_BODY=$BODY_OUT
+call GET "/diplomas/$(cat /proc/sys/kernel/random/uuid)" "" "$ISSUER_TOKEN"; expect "read unknown diploma" 404
+[ "$BODY_OUT" = "$FOREIGN_BODY" ] && pass "foreign and unknown diplomas look the same (no existence oracle)" \
+                                  || fail "foreign and unknown differ: existence oracle"
+call GET "/diplomas/1" "" "$ISSUER_TOKEN";                  expect "read with a guessable id" 404
+call GET "/diplomas/$ID" "" "$USER_TOKEN";                  expect "read with UTILISATEUR role" 403
+call GET "/diplomas/$ID";                                   expect "read without token" 401
 
 echo "== Malformed bodies (C2): generic 400, no internal details"
 call POST /verify '{"diplomaId":';                          expect "verify, malformed JSON" 400
