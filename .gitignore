@@ -19,3 +19,6 @@ docs/src/diagrams/*.dot
 *.pem
 *.key
 frontend/*.tsbuildinfo
+
+# Environment settings (paths, keystore password, account file): never in the repository
+deploy/wildfly/env/

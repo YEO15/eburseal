@@ -56,6 +56,137 @@ jobs:
           name: dependency-check-report
           path: backend/target/dependency-check-report.html
 
+  integration:
+    # C3 : l'API réellement déployée sur WildFly 42, testée de bout en bout (flux vertical,
+    # authentification, autorisations, force brute). Script : deploy/ci/api-integration.sh
+    name: Intégration — API déployée sur WildFly (C3)
+    runs-on: ubuntu-latest
+    needs: backend
+    env:
+      WILDFLY_VERSION: 42.0.0.Final
+      # Empreinte de l'archive officielle (recoupée avec le .sha1 publié par WildFly) :
+      # une archive modifiée en chemin fait échouer le job au lieu d'être exécutée.
+      WILDFLY_SHA256: 6c2e50b8f3e2c0c3ad8f5241e18276f12bfd3e6e37b750e3fe1d6ce1dd2800ce
+      # B2: PostgreSQL JDBC driver, fetched by Maven (checksums verified against Maven Central)
+      JDBC_VERSION: 42.7.7
+    # B2: throwaway PostgreSQL for this job only, reachable from the runner only.
+    # The owner password is not a secret (container destroyed at the end of the job);
+    # the application account gets its own random, masked password below.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+      - name: Construction du WAR (les tests unitaires tournent dans le job backend)
+        run: mvn -B -f backend/pom.xml -DskipTests package
+      - name: Cache de l'archive WildFly
+        uses: actions/cache@v4
+        with:
+          path: ~/wildfly-archive
+          key: wildfly-${{ env.WILDFLY_VERSION }}-${{ env.WILDFLY_SHA256 }}
+      - name: Téléchargement et vérification de WildFly
+        run: |
+          mkdir -p ~/wildfly-archive
+          f=~/wildfly-archive/wildfly-$WILDFLY_VERSION.tar.gz
+          [ -f "$f" ] || curl -fsSL -o "$f" "https://github.com/wildfly/wildfly/releases/download/$WILDFLY_VERSION/wildfly-$WILDFLY_VERSION.tar.gz"
+          echo "$WILDFLY_SHA256  $f" | sha256sum -c -
+          tar -xzf "$f" -C "$RUNNER_TEMP"
+      - name: Comptes de test (mot de passe aléatoire, jamais stocké)
+        run: |
+          PASSWORD=$(openssl rand -hex 24)
+          echo "::add-mask::$PASSWORD"
+          echo "PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
+          BCPROV=$(ls ~/.m2/repository/org/bouncycastle/bcprov-jdk18on/*/bcprov-jdk18on-*.jar | head -1)
+          CP="backend/iam/target/classes:$BCPROV"
+          for account in "ci-issuer ISSUER supcom" "ci-user UTILISATEUR" "ci-esatic ISSUER esatic"; do
+            printf '%s\n' "$PASSWORD" | java -cp "$CP" tn.supcom.eburseal.iam.AccountTool \
+              --password-stdin $account --append "$RUNNER_TEMP/users.txt"
+          done
+      - name: Database (B2) — schema as owner, random password for the application account
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        run: |
+          psql -v ON_ERROR_STOP=1 -q -f deploy/db/schema.sql
+          DB_PASSWORD=$(openssl rand -hex 24)
+          echo "::add-mask::$DB_PASSWORD"
+          echo "DB_PASSWORD=$DB_PASSWORD" >> "$GITHUB_ENV"
+          # Password sent through stdin only (\set inside psql), never as an argument:
+          # arguments are visible to every process (ps, /proc/<pid>/cmdline).
+          { printf '\\set pw %s\n' "$DB_PASSWORD"; echo "ALTER ROLE eburseal_app PASSWORD :'pw';"; } | psql -v ON_ERROR_STOP=1 -q
+          mvn -B -q dependency:copy -Dartifact=org.postgresql:postgresql:$JDBC_VERSION -DoutputDirectory="$RUNNER_TEMP"
+          ls "$RUNNER_TEMP/postgresql-$JDBC_VERSION.jar"
+      - name: Démarrage de WildFly, security.cli, déploiement
+        run: |
+          W="$RUNNER_TEMP/wildfly-$WILDFLY_VERSION"
+          "$W/bin/standalone.sh" > "$RUNNER_TEMP/wildfly.log" 2>&1 &
+          for _ in $(seq 60); do
+            "$W/bin/jboss-cli.sh" --connect --command=':read-attribute(name=server-state)' 2>/dev/null | grep -q running && break
+            sleep 2
+          done
+          echo "security.users.file=$RUNNER_TEMP/users.txt" > "$RUNNER_TEMP/security.properties"
+          "$W/bin/jboss-cli.sh" --connect --file=deploy/wildfly/cli/security.cli --properties="$RUNNER_TEMP/security.properties"
+          # A3 : coffre de secrets + clés de signature (sans elles, l'API refuse de démarrer)
+          # B2: the database password goes into the same credential store (stdin, encrypted)
+          printf '%s' "$DB_PASSWORD" | JBOSS_HOME="$W" bash deploy/wildfly/secrets.sh --db-password-stdin
+          "$W/bin/jboss-cli.sh" --connect --command=reload
+          for _ in $(seq 60); do
+            "$W/bin/jboss-cli.sh" --connect --command=':read-attribute(name=server-state)' 2>/dev/null | grep -q running && break
+            sleep 2
+          done
+          # B2: JDBC driver + datasource EburSealDS (same script as in production)
+          {
+            echo "db.driver.path=$RUNNER_TEMP/postgresql-$JDBC_VERSION.jar"
+            echo "db.url=jdbc:postgresql://localhost:5432/postgres"
+            echo "db.user=eburseal_app"
+          } > "$RUNNER_TEMP/datasource.properties"
+          "$W/bin/jboss-cli.sh" --connect --file=deploy/wildfly/cli/datasource.cli --properties="$RUNNER_TEMP/datasource.properties"
+          cp backend/api/target/api-1.0.war "$W/standalone/deployments/"
+          for _ in $(seq 60); do
+            [ -f "$W/standalone/deployments/api-1.0.war.deployed" ] && exit 0
+            [ -f "$W/standalone/deployments/api-1.0.war.failed" ] && { cat "$W/standalone/deployments/api-1.0.war.failed"; exit 1; }
+            sleep 2
+          done
+          echo "Deployment timed out"; exit 1
+      - name: Tests de bout en bout
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"   # certificat auto-signé du WildFly local de la CI uniquement
+        run: bash deploy/ci/api-integration.sh
+      - name: Persistance des clés (A3) — diplôme et jeton valides après redémarrage
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+        run: |
+          W="$RUNNER_TEMP/wildfly-$WILDFLY_VERSION"
+          bash deploy/ci/persistence-check.sh issue "$RUNNER_TEMP/a3"
+          "$W/bin/jboss-cli.sh" --connect --command=shutdown
+          sleep 3
+          "$W/bin/standalone.sh" >> "$RUNNER_TEMP/wildfly.log" 2>&1 &
+          for _ in $(seq 60); do
+            curl -sk -o /dev/null -w '%{http_code}' "$API/info" 2>/dev/null | grep -q 200 && break
+            sleep 2
+          done
+          bash deploy/ci/persistence-check.sh verify "$RUNNER_TEMP/a3"
+      - name: Journal du serveur (en cas d'échec)
+        if: failure()
+        run: tail -n 200 "$RUNNER_TEMP/wildfly.log"
+
   dependency-review:
     name: Dependency Review — GitHub Advisory Database (SR-TST-02)
     if: github.event_name == 'pull_request'
@@ -68,22 +199,26 @@ jobs:
           fail-on-severity: high
 
   frontend:
-    name: Front-end (PWA)
+    name: Front-end (static, no Node.js)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-      - run: npm ci
-        working-directory: frontend
-      - run: npm run build
-        working-directory: frontend
-      - name: SCA npm (SR-TST-02)
-        run: npm audit --audit-level=high
-        working-directory: frontend
+      - name: Static front-end checks (no Node.js, strict CSP rules)
+        run: |
+          fail=0
+          if git ls-files | grep -E '(^|/)(package(-lock)?\.json|yarn\.lock|pnpm-lock\.yaml|node_modules/)'; then
+            echo "::error::Node.js / npm files are forbidden"; fail=1
+          fi
+          if grep -nE '<script>|<script[^>]*>[^<]|\sstyle=|\son[a-z]+=' frontend/*.html; then
+            echo "::error::Inline script, inline style or inline event handler found"; fail=1
+          fi
+          if grep -nE 'innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function|localStorage|sessionStorage' frontend/*.js; then
+            echo "::error::Dangerous DOM sink or browser storage found"; fail=1
+          fi
+          if grep -nE 'https?://' frontend/*.html frontend/*.css; then
+            echo "::error::External resource found"; fail=1
+          fi
+          exit $fail
 
   secrets:
     name: Recherche de secrets (SR-TST-05)

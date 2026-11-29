@@ -2,11 +2,13 @@ package tn.supcom.eburseal.api;
 
 import jakarta.annotation.security.PermitAll;
 import jakarta.annotation.security.RolesAllowed;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tn.supcom.eburseal.commun.IssueRequest;
 import tn.supcom.eburseal.commun.IssuedDiploma;
 import tn.supcom.eburseal.security.Roles;
+import tn.supcom.eburseal.security.SigningKeys;
 
 import java.util.Map;
 import java.util.Set;
@@ -20,10 +22,17 @@ class DiplomaEndpointsTest {
 
     @BeforeEach
     void setUp() {
+        // Unit tests run outside WildFly: throwaway keys, explicitly requested (A3).
+        System.setProperty(SigningKeys.MODE_PROPERTY, SigningKeys.EPHEMERAL);
         keys = new DiplomaKeys();
         keys.init();
         verify = new VerifyResource();
         verify.keys = keys;
+    }
+
+    @AfterEach
+    void tearDown() {
+        System.clearProperty(SigningKeys.MODE_PROPERTY);
     }
 
     private IssuedDiploma issue() throws Exception {
@@ -45,7 +54,7 @@ class DiplomaEndpointsTest {
 
     @Test
     void genuineDiplomaIsAuthentic() throws Exception {
-        assertEquals("AUTHENTIC", verify.verify(issue()).get("verdict"));
+        assertEquals("AUTHENTIC", verify.answer(issue()).get("verdict"));
     }
 
     @Test
@@ -53,18 +62,18 @@ class DiplomaEndpointsTest {
         IssuedDiploma d = issue();
         IssuedDiploma forged = new IssuedDiploma(d.diplomaId(), d.institution(), d.holderRef(),
                 "Master", d.year(), d.kid(), d.signature());
-        assertEquals("FORGED", verify.verify(forged).get("verdict"));
+        assertEquals("FORGED", verify.answer(forged).get("verdict"));
     }
 
     @Test
     void emptyBodyIsUndetermined() {
-        assertEquals("UNDETERMINED", verify.verify(null).get("verdict"));
+        assertEquals("UNDETERMINED", verify.answer(null).get("verdict"));
     }
 
     /** Minimisation: the answer never echoes diploma data. */
     @Test
     void answerContainsOnlyTheVerdict() throws Exception {
-        Map<String, String> answer = verify.verify(issue());
+        Map<String, String> answer = verify.answer(issue());
         assertEquals(Set.of("verdict"), answer.keySet());
     }
 
@@ -75,6 +84,6 @@ class DiplomaEndpointsTest {
         DiplomaKeys restarted = new DiplomaKeys();
         restarted.init();
         verify.keys = restarted;
-        assertNotEquals("AUTHENTIC", verify.verify(old).get("verdict"));
+        assertNotEquals("AUTHENTIC", verify.answer(old).get("verdict"));
     }
 }
