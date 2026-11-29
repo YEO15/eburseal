@@ -25,7 +25,7 @@ import tn.supcom.eburseal.audit.AuditOutcome;
 @Provider
 public class AuthorizationFailureMapper implements ExceptionMapper<ForbiddenException> {
 
-    static final MediaType PROBLEM = new MediaType("application", "problem+json");
+    public static final MediaType PROBLEM = new MediaType("application", "problem+json");
 
     @Context
     SecurityContext security;

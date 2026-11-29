@@ -20,6 +20,12 @@ public enum AuditEventType {
     DIPLOMA_VERIFIED,
     /** An auditor checked the integrity of this log. */
     AUDIT_CHECKED,
+    /** Request body refused as malformed (400): fuzzing, injection attempts. */
+    INPUT_REJECTED,
+    /** A decoy was touched (fake "admin" account or fake /api/admin route): no honest use. */
+    DECOY_TOUCHED,
+    /** The intrusion detector raised an alert (target = detection point id). */
+    INTRUSION_DETECTED,
     /**
      * Privilege elevation (role change of an account). Reserved: roles are changed offline
      * today (AccountTool + users file); the future admin endpoint must write this event.
