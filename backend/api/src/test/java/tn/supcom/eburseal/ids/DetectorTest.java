@@ -142,7 +142,7 @@ class DetectorTest {
             System.setProperty(IntrusionDetector.BLOCK_PROPERTY, "0");
             assertEquals(Duration.ofSeconds(1), IntrusionDetector.blockDuration());
             System.setProperty(IntrusionDetector.BLOCK_PROPERTY, "not a number");
-            assertEquals(Duration.ofSeconds(900), IntrusionDetector.blockDuration());
+            assertEquals(Duration.ofSeconds(IntrusionDetector.DEFAULT_BLOCK_SECONDS), IntrusionDetector.blockDuration());
         } finally {
             if (saved == null) System.clearProperty(IntrusionDetector.BLOCK_PROPERTY);
             else System.setProperty(IntrusionDetector.BLOCK_PROPERTY, saved);

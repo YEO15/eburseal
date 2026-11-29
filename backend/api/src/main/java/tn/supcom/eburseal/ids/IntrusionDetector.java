@@ -29,8 +29,15 @@ import java.util.logging.Logger;
  *       block). Changing the mode resets counters and blocks;</li>
  *   <li>{@value #BLOCK_PROPERTY}: block duration in seconds (1..86400).</li>
  * </ul>
- * Stated limits: clients behind one shared address (NAT) are blocked together, hence a short
- * block; state is in memory (one server, forgotten at restart).
+ * Stated limits:
+ * <ul>
+ *   <li>clients behind one shared address (campus or operator NAT) are blocked together, hence
+ *       a short block (5 min);</li>
+ *   <li>IPv6: the key is the full address, but one subscriber usually owns a whole /64 and can
+ *       rotate addresses inside it to escape the per-client counters (a /64 prefix key would
+ *       fix it);</li>
+ *   <li>state is in memory (one server, forgotten at restart).</li>
+ * </ul>
  */
 @ApplicationScoped
 public class IntrusionDetector {
@@ -38,7 +45,7 @@ public class IntrusionDetector {
     public static final String MODE_PROPERTY = "eburseal.ids.mode";
     public static final String BLOCK_PROPERTY = "eburseal.ids.block.seconds";
     static final String MONITOR = "monitor";
-    static final long DEFAULT_BLOCK_SECONDS = 900;
+    static final long DEFAULT_BLOCK_SECONDS = 300;
 
     private static final Logger LOG = Logger.getLogger(IntrusionDetector.class.getName());
 
