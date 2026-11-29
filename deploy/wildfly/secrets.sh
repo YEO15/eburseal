@@ -2,9 +2,11 @@
 # secrets.sh — A3: puts EburSeal's secrets in the Elytron credential store. Idempotent.
 #
 # Usage (on the server, as root or as the account owning WildFly):
-#   deploy/wildfly/secrets.sh [--keystore-password-stdin]
+#   deploy/wildfly/secrets.sh [--keystore-password-stdin | --db-password-stdin]
 #     --keystore-password-stdin : reads the TLS keystore password on the standard input
 #                                 (never on the command line) and stores it encrypted.
+#     --db-password-stdin       : same for the password of the database account (B2),
+#                                 stored as eburseal.db.password (${ENC::...}).
 #   Environment: JBOSS_HOME (default /opt/wildfly)
 #
 # What it does:
@@ -15,14 +17,22 @@
 #       eburseal.<name>.seed           ${ENC::...} encrypted expression (the private key)
 #     Existing keys are NEVER replaced: a new diploma key would make every issued diploma
 #     unverifiable (rotation = new kid + old public key in eburseal.diploma.previous).
-#  4. optionally stores the keystore password as eburseal.tls.keystore.password (${ENC::...}).
+#  4. optionally stores the keystore password as eburseal.tls.keystore.password (${ENC::...}),
+#     or the database password as eburseal.db.password (${ENC::...}).
 #
 # Secrets never appear on a command line, in the CLI history (--file mode keeps none) or in
 # the output: they go through a temporary file readable by the WildFly account only, deleted
 # right after use.
 set -euo pipefail
 
-die() { echo "ERROR: $*" >&2; exit 1; }
+
+# Only known options: a typo must stop the script here, before anything is changed,
+# instead of ending with "Secrets OK" while nothing was stored.
+[ $# -le 1 ] || die "at most one option"
+case "${1-}" in
+    ""|--keystore-password-stdin|--db-password-stdin) ;;
+    *) die "unknown option: $1 (expected --keystore-password-stdin or --db-password-stdin)" ;;
+esac
 
 JBOSS_HOME=${JBOSS_HOME:-/opt/wildfly}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -115,6 +125,12 @@ if [ "${1-}" = "--keystore-password-stdin" ]; then
     echo "== TLS keystore password"
     add_encrypted_property eburseal.tls.keystore.password
     echo "eburseal.tls.keystore.password: stored encrypted"
+fi
+
+if [ "${1-}" = "--db-password-stdin" ]; then
+    echo "== Database password"
+    add_encrypted_property eburseal.db.password
+    echo "eburseal.db.password: stored encrypted"
 fi
 
 echo

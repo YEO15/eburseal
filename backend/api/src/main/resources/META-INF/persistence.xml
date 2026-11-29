@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  B2: persistence unit of EburSeal.
+  The application never creates or alters the schema (deploy/db/schema.sql does, as the
+  database owner): Hibernate only VALIDATES at startup that the entities match the tables,
+  and refuses to start otherwise (fail-closed).
+-->
+<persistence xmlns="https://jakarta.ee/xml/ns/persistence"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence https://jakarta.ee/xml/ns/persistence/persistence_3_2.xsd"
+             version="3.2">
+
+    <persistence-unit name="eburseal" transaction-type="JTA">
+        <jta-data-source>java:jboss/datasources/EburSealDS</jta-data-source>
+        <class>tn.supcom.eburseal.persistence.DiplomaRecord</class>
+        <exclude-unlisted-classes>true</exclude-unlisted-classes>
+        <properties>
+            <property name="jakarta.persistence.schema-generation.database.action" value="none"/>
+            <property name="hibernate.hbm2ddl.auto" value="validate"/>
+            <property name="hibernate.show_sql" value="false"/>
+        </properties>
+    </persistence-unit>
+</persistence>
