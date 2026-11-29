@@ -25,7 +25,14 @@
 # right after use.
 set -euo pipefail
 
-die() { echo "ERROR: $*" >&2; exit 1; }
+
+# Only known options: a typo must stop the script here, before anything is changed,
+# instead of ending with "Secrets OK" while nothing was stored.
+[ $# -le 1 ] || die "at most one option"
+case "${1-}" in
+    ""|--keystore-password-stdin|--db-password-stdin) ;;
+    *) die "unknown option: $1 (expected --keystore-password-stdin or --db-password-stdin)" ;;
+esac
 
 JBOSS_HOME=${JBOSS_HOME:-/opt/wildfly}
 HERE=$(cd "$(dirname "$0")" && pwd)

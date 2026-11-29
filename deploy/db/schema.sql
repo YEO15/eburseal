@@ -17,9 +17,27 @@ CREATE TABLE diploma (
 -- Every read is filtered by institution (anti-IDOR): index it.
 CREATE INDEX diploma_institution_idx ON diploma (institution);
 
+-- A revocation is final: "revoked" may go from false to true, never back.
+-- Enforced by the database itself, whatever the account (even a compromised application).
+CREATE FUNCTION diploma_revocation_is_final() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+BEGIN
+    IF OLD.revoked AND NOT NEW.revoked THEN
+        RAISE EXCEPTION 'a revoked diploma cannot be restored';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER diploma_revocation_is_final
+    BEFORE UPDATE OF revoked ON diploma
+    FOR EACH ROW EXECUTE FUNCTION diploma_revocation_is_final();
+
 -- Least privilege: the application can read and add diplomas, and only change "revoked".
 -- No DELETE (a diploma is never erased, only revoked), no DDL.
--- The account password is set separately (credential store), never in this file.
+-- The account password is set separately, never in this file:
+--   production: psql, then \password eburseal_app (prompted, never on a command line);
+--   CI: random masked value sent through stdin.
 CREATE ROLE eburseal_app LOGIN;
 GRANT SELECT, INSERT ON diploma TO eburseal_app;
 GRANT UPDATE (revoked) ON diploma TO eburseal_app;

@@ -16,10 +16,9 @@ if (outcome != success) of /system-property=eburseal.db.password:read-resource
     /system-property=eburseal.db.password:read-attribute(name=value)
 end-if
 
-# 1. JDBC driver, deployed under a fixed name (the datasource refers to it)
-if (outcome != success) of /deployment=postgresql.jar:read-resource
-    deploy $drvPath --name=postgresql.jar
-end-if
+# 1. JDBC driver, deployed under a fixed name (the datasource refers to it).
+#    --force replaces it on every run: a new driver version (security fix) is really deployed.
+deploy $drvPath --name=postgresql.jar --force
 
 # 2. Datasource, with the JNDI name used by persistence.xml
 #    (password reference in quotes: passed as is to the server, which resolves it)

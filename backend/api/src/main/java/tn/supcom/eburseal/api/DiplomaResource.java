@@ -59,9 +59,11 @@ public class DiplomaResource {
         try {
             IssuedDiploma diploma = keys.issuer().issue(request.get());
             // B2: stored BEFORE being handed out; if storage fails, nothing is returned.
+            // A database failure (RuntimeException) is NOT caught here: GlobalExceptionMapper
+            // logs it with a correlationId and still answers a bare 500 (C2).
             repository.save(DiplomaRecord.of(diploma, Instant.now()));
             return Response.created(URI.create("diplomas/" + diploma.diplomaId())).entity(diploma).build();
-        } catch (GeneralSecurityException | RuntimeException e) {
+        } catch (GeneralSecurityException e) {
             return AuthorizationFailureMapper.problem(Response.Status.INTERNAL_SERVER_ERROR).build();
         }
     }

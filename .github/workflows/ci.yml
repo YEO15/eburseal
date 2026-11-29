@@ -126,8 +126,9 @@ jobs:
           DB_PASSWORD=$(openssl rand -hex 24)
           echo "::add-mask::$DB_PASSWORD"
           echo "DB_PASSWORD=$DB_PASSWORD" >> "$GITHUB_ENV"
-          # Password sent through stdin (psql variable), never on a command line.
-          printf "ALTER ROLE eburseal_app PASSWORD :'pw';\n" | psql -v ON_ERROR_STOP=1 -q -v pw="$DB_PASSWORD"
+          # Password sent through stdin only (\set inside psql), never as an argument:
+          # arguments are visible to every process (ps, /proc/<pid>/cmdline).
+          { printf '\\set pw %s\n' "$DB_PASSWORD"; echo "ALTER ROLE eburseal_app PASSWORD :'pw';"; } | psql -v ON_ERROR_STOP=1 -q
           mvn -B -q dependency:copy -Dartifact=org.postgresql:postgresql:$JDBC_VERSION -DoutputDirectory="$RUNNER_TEMP"
           ls "$RUNNER_TEMP/postgresql-$JDBC_VERSION.jar"
       - name: Démarrage de WildFly, security.cli, déploiement
