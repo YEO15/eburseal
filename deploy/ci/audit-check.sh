@@ -71,6 +71,17 @@ for stmt in "UPDATE audit_event SET outcome='SUCCESS'" "DELETE FROM audit_event"
     else pass "eburseal_app refused: ${stmt%% *}"; fi
 done
 
+echo "== Append-only even for the table owner (C1-5 triggers)"
+for stmt in "UPDATE audit_event SET outcome='SUCCESS'" "DELETE FROM audit_event" "TRUNCATE audit_event"; do
+    if out=$(sql "$stmt" 2>&1); then
+        fail "table owner can run: $stmt"
+    elif grep -q "append-only" <<<"$out"; then
+        pass "trigger refused the owner: ${stmt%% *}"
+    else
+        fail "owner refused for another reason: $(head -1 <<<"$out")"
+    fi
+done
+
 echo "== Tamper evidence (the database owner plays the attacker)"
 target=$(sql "SELECT min(seq) FROM audit_event WHERE event_type='LOGIN_FAILURE'")
 sql "CREATE TABLE IF NOT EXISTS audit_backup AS SELECT * FROM audit_event WHERE false" >/dev/null
