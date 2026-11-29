@@ -112,7 +112,7 @@ jobs:
           echo "PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
           BCPROV=$(ls ~/.m2/repository/org/bouncycastle/bcprov-jdk18on/*/bcprov-jdk18on-*.jar | head -1)
           CP="backend/iam/target/classes:$BCPROV"
-          for account in "ci-issuer ISSUER supcom" "ci-user UTILISATEUR" "ci-esatic ISSUER esatic"; do
+          for account in "ci-issuer ISSUER supcom" "ci-user UTILISATEUR" "ci-esatic ISSUER esatic" "ci-auditor AUDITEUR"; do
             printf '%s\n' "$PASSWORD" | java -cp "$CP" tn.supcom.eburseal.iam.AccountTool \
               --password-stdin $account --append "$RUNNER_TEMP/users.txt"
           done
@@ -123,6 +123,7 @@ jobs:
           PGPASSWORD: ci-${{ github.run_id }}
         run: |
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/schema.sql
+          psql -v ON_ERROR_STOP=1 -q -f deploy/db/audit.sql      # C1: append-only audit log
           DB_PASSWORD=$(openssl rand -hex 24)
           echo "::add-mask::$DB_PASSWORD"
           echo "DB_PASSWORD=$DB_PASSWORD" >> "$GITHUB_ENV"
@@ -156,6 +157,9 @@ jobs:
             echo "db.user=eburseal_app"
           } > "$RUNNER_TEMP/datasource.properties"
           "$W/bin/jboss-cli.sh" --connect --file=deploy/wildfly/cli/datasource.cli --properties="$RUNNER_TEMP/datasource.properties"
+          # Intrusion detection in monitor mode for the functional tests (they contain attacks
+          # on purpose and all come from one address); ids-check.sh switches to enforce at the end.
+          "$W/bin/jboss-cli.sh" --connect --command='/system-property=eburseal.ids.mode:add(value=monitor)'
           cp backend/api/target/api-1.0.war "$W/standalone/deployments/"
           for _ in $(seq 60); do
             [ -f "$W/standalone/deployments/api-1.0.war.deployed" ] && exit 0
@@ -183,6 +187,22 @@ jobs:
             sleep 2
           done
           bash deploy/ci/persistence-check.sh verify "$RUNNER_TEMP/a3"
+      - name: Audit log (C1) — complete, clean, append-only, tamper-evident
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        run: SERVER_LOG="$RUNNER_TEMP/wildfly.log" bash deploy/ci/audit-check.sh
+      - name: Intrusion detection — each attack detected, audited, blocked, then released
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        run: JBOSS_CLI="$RUNNER_TEMP/wildfly-$WILDFLY_VERSION/bin/jboss-cli.sh" bash deploy/ci/ids-check.sh
       - name: Journal du serveur (en cas d'échec)
         if: failure()
         run: tail -n 200 "$RUNNER_TEMP/wildfly.log"

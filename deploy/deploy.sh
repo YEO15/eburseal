@@ -5,7 +5,8 @@
 #   deploy/deploy.sh <env-dir> <api-war> [<www-dir>]
 #     env-dir : directory of the environment's .properties, kept OUTSIDE the repository
 #               (prod: /opt/eburseal/env/prod ; dev: deploy/wildfly/env/dev, git-ignored)
-#               required: tls, default-host, api, security ; optional: admin-host
+#               required: tls, default-host, api, security, datasource ; optional: admin-host
+#               (datasource.properties is written by deploy/db/setup-db.sh, run it first)
 #               (A3: no password in them: secrets live in the Elytron credential store)
 #     api-war : the API archive built by Maven (backend/api/target/api-1.0.war)
 #     www-dir : optional, built PWA to publish (copied into default.path)
@@ -45,6 +46,8 @@ step "1. Checks"
 for p in tls default-host api security; do
     [ -f "$ENV_DIR/$p.properties" ] || die "missing $ENV_DIR/$p.properties"
 done
+# B2/C1: the API stores diplomas and the audit log in PostgreSQL.
+[ -f "$ENV_DIR/datasource.properties" ] || die "missing $ENV_DIR/datasource.properties (run deploy/db/setup-db.sh first)"
 # The environment directory holds paths (and, before A3, a password): never world-readable.
 if [ -n "$(find "$ENV_DIR" -maxdepth 1 -name '*.properties' -perm /o+r 2>/dev/null)" ]; then
     die "$ENV_DIR has world-readable .properties (chmod 600 / 640 them)"
@@ -105,6 +108,8 @@ if [ -f "$ENV_DIR/admin-host.properties" ]; then
     cli --file="$CLI_DIR/add-host.cli" --properties="$ENV_DIR/admin-host.properties"
 fi
 cli --file="$CLI_DIR/security.cli"     --properties="$ENV_DIR/security.properties"
+# B2/C1: PostgreSQL datasource (password only as an encrypted reference)
+cli --file="$CLI_DIR/datasource.cli"   --properties="$ENV_DIR/datasource.properties"
 
 if [ "$migrated" = 1 ]; then
     # The old configuration snapshots still hold the clear password: delete them (WildFly
@@ -128,10 +133,15 @@ www=$("${CURL[@]}" "https://www.$domain$suffix/") || www=000
 api=$("${CURL[@]}" "https://api.$domain$suffix/api/info") || api=000
 hsts=$(curl -sSI --max-time 15 $([ "${INSECURE:-0}" = 1 ] && echo -k) "https://www.$domain$suffix/" \
        | grep -ci '^strict-transport-security' || true)
+# C1: correlation id on API responses (proves the new version runs; the audit chain was
+# checked against the database at startup, a failure would have stopped the deployment)
+corr=$(curl -sSI --max-time 15 $([ "${INSECURE:-0}" = 1 ] && echo -k) "https://api.$domain$suffix/api/info" \
+       | grep -ci '^x-correlation-id' || true)
 echo "https://www.$domain$suffix/         -> $www"
 echo "https://api.$domain$suffix/api/info -> $api"
 echo "HSTS header                         -> $([ "$hsts" -ge 1 ] && echo present || echo MISSING)"
-[ "$www" = 200 ] && [ "$api" = 200 ] && [ "$hsts" -ge 1 ] || die "smoke test failed"
+echo "X-Correlation-Id (C1)               -> $([ "$corr" -ge 1 ] && echo present || echo MISSING)"
+[ "$www" = 200 ] && [ "$api" = 200 ] && [ "$hsts" -ge 1 ] && [ "$corr" -ge 1 ] || die "smoke test failed"
 
 echo
 echo "Deployment OK."
