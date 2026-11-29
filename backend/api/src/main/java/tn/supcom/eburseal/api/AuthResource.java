@@ -83,6 +83,12 @@ public class AuthResource {
         String login = credentials.get()[0];
         byte[] password = credentials.get()[1].getBytes(StandardCharsets.US_ASCII);
         String client = http == null ? "unknown" : http.getRemoteAddr();
+        // Decoy accounts: names an attacker tries first, that never exist in EburSeal. The
+        // answer stays the normal one (401); the intrusion detector reacts at the first try.
+        if (DECOY_LOGINS.contains(login.toLowerCase(java.util.Locale.ROOT)) && users.find(login).isEmpty()) {
+            audit.tryRecord(AuditEventType.DECOY_TOUCHED, AuditOutcome.DENIED,
+                    login.toLowerCase(java.util.Locale.ROOT), "login", http);
+        }
 
         if (throttle.isBlocked(login, client)) {
             audit.tryRecord(AuditEventType.LOGIN_THROTTLED, AuditOutcome.DENIED, actor(login), null, http);
@@ -125,6 +131,10 @@ public class AuthResource {
             return problem(Response.Status.INTERNAL_SERVER_ERROR);
         }
     }
+
+    /** Decoy account names (never real accounts, see deploy/wildfly users file rules). */
+    static final java.util.Set<String> DECOY_LOGINS =
+            java.util.Set.of("admin", "administrator", "root", "test", "eburseal");
 
     /** Actor of a login attempt: the account if it exists, else a pseudonym of the typed name. */
     private String actor(String login) {

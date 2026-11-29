@@ -157,6 +157,9 @@ jobs:
             echo "db.user=eburseal_app"
           } > "$RUNNER_TEMP/datasource.properties"
           "$W/bin/jboss-cli.sh" --connect --file=deploy/wildfly/cli/datasource.cli --properties="$RUNNER_TEMP/datasource.properties"
+          # Intrusion detection in monitor mode for the functional tests (they contain attacks
+          # on purpose and all come from one address); ids-check.sh switches to enforce at the end.
+          "$W/bin/jboss-cli.sh" --connect --command='/system-property=eburseal.ids.mode:add(value=monitor)'
           cp backend/api/target/api-1.0.war "$W/standalone/deployments/"
           for _ in $(seq 60); do
             [ -f "$W/standalone/deployments/api-1.0.war.deployed" ] && exit 0
@@ -192,6 +195,14 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: ci-${{ github.run_id }}
         run: SERVER_LOG="$RUNNER_TEMP/wildfly.log" bash deploy/ci/audit-check.sh
+      - name: Intrusion detection — each attack detected, audited, blocked, then released
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        run: JBOSS_CLI="$RUNNER_TEMP/wildfly-$WILDFLY_VERSION/bin/jboss-cli.sh" bash deploy/ci/ids-check.sh
       - name: Journal du serveur (en cas d'échec)
         if: failure()
         run: tail -n 200 "$RUNNER_TEMP/wildfly.log"

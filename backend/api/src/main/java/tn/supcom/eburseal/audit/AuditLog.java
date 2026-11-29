@@ -3,6 +3,7 @@ package tn.supcom.eburseal.audit;
 import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.Initialized;
+import jakarta.enterprise.event.Event;
 import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import jakarta.servlet.http.HttpServletRequest;
@@ -42,6 +43,10 @@ public class AuditLog {
     @Inject
     AuditStore store;
 
+    /** Each stored entry is published (synchronously) to observers: the intrusion detector. */
+    @Inject
+    Event<AuditRecord> recorded;
+
     Clock clock = Clock.systemUTC();
     private AuditKeys keys;
     private AuditChain chain;
@@ -69,8 +74,32 @@ public class AuditLog {
     /** Records an event; throws AuditUnavailableException if it could not be stored. */
     public void record(AuditEventType type, AuditOutcome outcome, String actor, String target,
                        HttpServletRequest request) {
-        String client = request == null ? null : keys.pseudonym(request.getRemoteAddr());
-        append(type, outcome, actor, target, client, CorrelationId.of(request));
+        AuditRecord sealed = append(type, outcome, actor, target, clientRefOf(request), CorrelationId.of(request));
+        publish(sealed);
+    }
+
+    /**
+     * Best-effort entry derived from another one (same actor, client and correlation id):
+     * used by the intrusion detector to record its alert next to the event that caused it.
+     */
+    public void tryRecordFrom(AuditRecord cause, AuditEventType type, AuditOutcome outcome, String target) {
+        try {
+            publish(append(type, outcome, cause.actor(), target, cause.clientRef(), cause.correlationId()));
+        } catch (AuditUnavailableException e) {
+            // already reported to the server log by append()
+        }
+    }
+
+    /** Pseudonymised client address of a request (the key used to block an attacker). */
+    public String clientRefOf(HttpServletRequest request) {
+        return request == null ? null : keys.pseudonym(request.getRemoteAddr());
+    }
+
+    /** Observers run after the lock is released: they may record entries themselves. */
+    private void publish(AuditRecord sealed) {
+        if (recorded != null) {
+            recorded.fire(sealed);
+        }
     }
 
     /** Same, but never throws: for refusals and public endpoints. */
@@ -106,7 +135,7 @@ public class AuditLog {
         return "h:" + keys.pseudonym(typed).substring(0, 32);
     }
 
-    private synchronized void append(AuditEventType type, AuditOutcome outcome, String actor, String target,
+    private synchronized AuditRecord append(AuditEventType type, AuditOutcome outcome, String actor, String target,
                                      String client, java.util.UUID correlationId) {
         try {
             if (!headLoaded) {
@@ -121,6 +150,7 @@ public class AuditLog {
             lastSeq = sealed.seq();
             lastHmac = sealed.hmac();
             LOG.info(() -> "AUDIT " + json(sealed));
+            return sealed;
         } catch (RuntimeException e) {
             headLoaded = false;                          // re-read the head from the database next time
             LOG.severe("AUDIT WRITE FAILED correlationId=" + correlationId + " type=" + type
