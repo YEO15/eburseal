@@ -95,10 +95,20 @@ public class AuditLog {
         return request == null ? null : keys.pseudonym(request.getRemoteAddr());
     }
 
-    /** Observers run after the lock is released: they may record entries themselves. */
+    /**
+     * Observers run after the lock is released: they may record entries themselves. The entry
+     * is already stored: a failing observer (a bug in the intrusion detector) must never turn
+     * a recorded action into an error, so its exception stops here (type only in the log).
+     */
     private void publish(AuditRecord sealed) {
-        if (recorded != null) {
+        if (recorded == null) {
+            return;
+        }
+        try {
             recorded.fire(sealed);
+        } catch (RuntimeException e) {
+            LOG.severe("Audit observer failed, correlationId=" + sealed.correlationId()
+                    + " type=" + LogHygiene.neutralize(e.getClass().getName()));
         }
     }
 

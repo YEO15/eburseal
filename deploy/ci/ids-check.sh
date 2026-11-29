@@ -72,11 +72,22 @@ for i in $(seq 9); do status -X POST "$API/auth/login" -H 'Content-Type: applica
     -d "{\"login\":\"typo$i\",\"password\":\"$hash\"}" >/dev/null; done
 [ "$(info)" = 200 ] && pass "9 failed logins (< 10): not blocked" || fail "blocked below the threshold"
 
-echo "== HT_DECOY: decoy route /api/admin"
-unknown=$("${CURL[@]}" "$API/no-such-route")
-decoy=$("${CURL[@]}" "$API/admin/users")
-[ "$decoy" = "$unknown" ] && pass "decoy answers exactly like an unknown route" || fail "decoy distinguishable"
-expect_blocked HT_DECOY
+echo "== HT_DECOY: decoy route /api/admin, every HTTP verb indistinguishable from an unknown route"
+# Status + Allow header + body: OPTIONS must not list methods, PATCH must not say 405.
+fingerprint() {   # verb path
+    local h="$tmpdir/h" b="$tmpdir/b" code
+    if [ "$1" = HEAD ]; then code=$("${CURL[@]}" -I -D "$h" -o /dev/null -w '%{http_code}' "$API/$2")
+    else code=$("${CURL[@]}" -X "$1" -D "$h" -o "$b" -w '%{http_code}' "$API/$2"); fi
+    printf '%s|%s|%s' "$code" "$(grep -i '^allow:' "$h" | tr -d '\r')" "$( [ "$1" = HEAD ] || sha256sum < "$b")"
+}
+tmpdir=$(mktemp -d); trap 'rm -rf "$tmpdir"' EXIT
+for verb in GET HEAD OPTIONS PATCH; do
+    unknown=$(fingerprint "$verb" no-such-route)
+    decoy=$(fingerprint "$verb" admin/users)
+    if [ "$decoy" = "$unknown" ] && [ "${decoy%%|*}" = 404 ]; then pass "$verb /api/admin: same 404 as an unknown route"
+    else fail "$verb /api/admin distinguishable (decoy '$decoy' vs unknown '$unknown')"; fi
+    expect_blocked HT_DECOY
+done
 
 echo "== HT_DECOY: decoy account 'admin'"
 code=$(status -X POST "$API/auth/login" -H 'Content-Type: application/json' -d "{\"login\":\"admin\",\"password\":\"$hash\"}")

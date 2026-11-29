@@ -5,6 +5,8 @@ import jakarta.inject.Inject;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.OPTIONS;
+import jakarta.ws.rs.PATCH;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
@@ -34,7 +36,9 @@ public class DecoyResource {
     @Context
     HttpServletRequest http;
 
-    // One method per HTTP verb (JAX-RS allows a single verb per method).
+    // One method per HTTP verb (JAX-RS allows a single verb per method). Every verb must be
+    // declared: otherwise OPTIONS answers 200 + Allow and an undeclared verb 405, which both
+    // reveal that the route exists. HEAD is served by the GET methods (same 404, no body).
     @GET
     public Response getRoot() {
         return touched();
@@ -76,6 +80,28 @@ public class DecoyResource {
     @DELETE
     @Path("{any: .*}")
     public Response deleteAny() {
+        return touched();
+    }
+
+    @PATCH
+    public Response patchRoot() {
+        return touched();
+    }
+
+    @PATCH
+    @Path("{any: .*}")
+    public Response patchAny() {
+        return touched();
+    }
+
+    @OPTIONS
+    public Response optionsRoot() {
+        return touched();
+    }
+
+    @OPTIONS
+    @Path("{any: .*}")
+    public Response optionsAny() {
         return touched();
     }
 
