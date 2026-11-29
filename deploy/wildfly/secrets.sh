@@ -26,6 +26,7 @@
 # right after use.
 set -euo pipefail
 
+die() { echo "ERROR: $*" >&2; exit 1; }
 
 # Only known options: a typo must stop the script here, before anything is changed,
 # instead of ending with "Secrets OK" while nothing was stored.
