@@ -116,6 +116,20 @@ call POST /verify "$(jq -c '. + {admin: true}' <<<"$DIPLOMA")"; expect "verify, 
 call POST /diplomas '{"holderRef":"x"' "$ISSUER_TOKEN";     expect "issue, malformed JSON" 400
 no_leak "issue, malformed JSON"
 
+echo "== Error handling (C2 global): RFC 9457 everywhere, framework text never shown"
+call GET /does-not-exist;                                   expect "unknown path" 404
+no_leak "unknown path"
+grep -qi '^content-type: application/problem+json' <<<"$HEADERS_OUT" && pass "404 is an RFC 9457 problem" || fail "404 is not application/problem+json"
+call PUT /verify '{}';                                      expect "method not allowed" 405
+no_leak "method not allowed"
+grep -qi '^allow:' <<<"$HEADERS_OUT" && pass "405 tells the allowed methods (Allow)" || fail "405 without Allow header"
+STATUS=$("${CURL[@]}" -X POST -H 'Content-Type: text/plain' --data-binary 'x' \
+         -D "$tmp/headers" -o "$tmp/body" -w '%{http_code}' "$API/verify" || echo 000)
+BODY_OUT=$(cat "$tmp/body" 2>/dev/null || true); HEADERS_OUT=$(cat "$tmp/headers" 2>/dev/null || true)
+expect "unsupported media type" 415
+no_leak "unsupported media type"
+grep -qi '^content-type: application/problem+json' <<<"$HEADERS_OUT" && pass "415 is an RFC 9457 problem" || fail "415 is not application/problem+json"
+
 echo "== Brute force"
 for _ in 1 2 3 4 5; do call POST /auth/login "{\"login\":\"ci-target\",\"password\":\"$WRONG\"}"; done
 call POST /auth/login "{\"login\":\"ci-target\",\"password\":\"$WRONG\"}"; expect "6th failure on one account" 429
