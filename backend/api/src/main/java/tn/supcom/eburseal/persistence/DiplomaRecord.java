@@ -4,6 +4,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import org.hibernate.envers.Audited;
 import tn.supcom.eburseal.commun.IssuedDiploma;
 
 import java.time.Instant;
@@ -15,9 +16,12 @@ import java.util.UUID;
  * Pseudonymous data only (no name). The signed fields can never change after insertion:
  * no setters, every column except "revoked" is updatable = false, and the database
  * account itself may only update "revoked" (deploy/db/schema.sql).
+ * History (Envers): every insert or update also writes a full copy of the row in
+ * diploma_aud, linked to a Revision (who, when, which request), in the same transaction.
  */
 @Entity
 @Table(name = "diploma")
+@Audited
 public class DiplomaRecord {
 
     @Id
