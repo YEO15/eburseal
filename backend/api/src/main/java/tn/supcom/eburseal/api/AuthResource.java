@@ -18,6 +18,9 @@ import jakarta.ws.rs.core.CacheControl;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import tn.supcom.eburseal.audit.AuditEventType;
+import tn.supcom.eburseal.audit.AuditLog;
+import tn.supcom.eburseal.audit.AuditOutcome;
 import tn.supcom.eburseal.security.AuthKeys;
 import tn.supcom.eburseal.security.LoginThrottle;
 import tn.supcom.eburseal.security.UserDirectory;
@@ -62,6 +65,9 @@ public class AuthResource {
     @Inject
     LoginThrottle throttle;
 
+    @Inject
+    AuditLog audit;
+
     @Context
     HttpServletRequest http;
 
@@ -79,6 +85,7 @@ public class AuthResource {
         String client = http == null ? "unknown" : http.getRemoteAddr();
 
         if (throttle.isBlocked(login, client)) {
+            audit.tryRecord(AuditEventType.LOGIN_THROTTLED, AuditOutcome.DENIED, actor(login), null, http);
             return builder(Response.Status.TOO_MANY_REQUESTS)
                     .header("Retry-After", throttle.retryAfter().toSeconds()).build();
         }
@@ -93,11 +100,16 @@ public class AuthResource {
         }
         if (!valid) {
             throttle.recordFailure(login, client);
-            LOG.info("Login refused");               // no login, no password, no CRLF injection in logs
+            // C1: the audit log keeps the account (or a pseudonym of an unknown name), never the
+            // password; the plain server log keeps nothing (no CRLF injection possible).
+            audit.tryRecord(AuditEventType.LOGIN_FAILURE, AuditOutcome.FAILURE, actor(login), null, http);
+            LOG.info("Login refused");
             return problem(Response.Status.UNAUTHORIZED);
         }
 
         throttle.recordSuccess(login);
+        // Fail-closed: no token is issued if the login cannot be audited.
+        audit.record(AuditEventType.LOGIN_SUCCESS, AuditOutcome.SUCCESS, login, null, http);
         try {
             UserDirectory.Account a = account.get();
             String token = keys.tokens().issue(a.login(), a.role(), a.institution());
@@ -112,6 +124,11 @@ public class AuthResource {
             LOG.warning("Token issuance failed");
             return problem(Response.Status.INTERNAL_SERVER_ERROR);
         }
+    }
+
+    /** Actor of a login attempt: the account if it exists, else a pseudonym of the typed name. */
+    private String actor(String login) {
+        return users.find(login).isPresent() ? login : audit.unknownLogin(login);
     }
 
     /** {"login": "...", "password": "<56 hex>"}; anything else is a 400, never an exception. */
