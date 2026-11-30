@@ -35,15 +35,17 @@ n=$(sql "SELECT count(*) FROM diploma_aud a JOIN revinfo r ON r.rev = a.rev WHER
 [ "$n" = 0 ] && pass "each creation revision matches a DIPLOMA_ISSUED audit entry (actor + correlation id)" \
              || fail "$n revision(s) with no matching audit entry"
 
+# A plain "TRUNCATE revinfo" is already refused by the foreign key of diploma_aud, before any
+# trigger: the stronger attack "TRUNCATE revinfo CASCADE" (empties both tables) is tested instead.
 echo "== Append-only: the application account cannot rewrite history"
-for stmt in "UPDATE revinfo SET actor='x'" "DELETE FROM revinfo" "TRUNCATE revinfo" \
+for stmt in "UPDATE revinfo SET actor='x'" "DELETE FROM revinfo" "TRUNCATE revinfo CASCADE" \
             "UPDATE diploma_aud SET revoked=true" "DELETE FROM diploma_aud" "TRUNCATE diploma_aud"; do
     if sql "SET ROLE eburseal_app; $stmt" >/dev/null 2>&1; then fail "eburseal_app can run: $stmt"
     else pass "eburseal_app refused: $stmt"; fi
 done
 
 echo "== Append-only even for the table owner (triggers)"
-for stmt in "UPDATE revinfo SET actor='x'" "DELETE FROM revinfo" "TRUNCATE revinfo" \
+for stmt in "UPDATE revinfo SET actor='x'" "DELETE FROM revinfo" "TRUNCATE revinfo CASCADE" \
             "UPDATE diploma_aud SET revoked=true" "DELETE FROM diploma_aud" "TRUNCATE diploma_aud"; do
     if out=$(sql "$stmt" 2>&1); then
         fail "table owner can run: $stmt"
