@@ -42,6 +42,11 @@
             <groupId>tn.supcom.eburseal</groupId>
             <artifactId>iam</artifactId>
         </dependency>
+        <!-- B2 history: Hibernate Envers, provided by WildFly 42 (not packaged in the WAR) -->
+        <dependency>
+            <groupId>org.hibernate.orm</groupId>
+            <artifactId>hibernate-envers</artifactId>
+        </dependency>
         <!-- JSON-P implementation for unit tests (WildFly provides it at runtime) -->
         <dependency>
             <groupId>org.eclipse.parsson</groupId>

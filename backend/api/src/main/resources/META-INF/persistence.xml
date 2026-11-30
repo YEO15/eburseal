@@ -4,6 +4,8 @@
   The application never creates or alters the schema (deploy/db/schema.sql does, as the
   database owner): Hibernate only VALIDATES at startup that the entities match the tables,
   and refuses to start otherwise (fail-closed).
+  Envers (history of diplomas): DiplomaRecord is @Audited; Revision is the revision entity
+  (revinfo). Their tables (revinfo, diploma_aud) are validated like the others.
 -->
 <persistence xmlns="https://jakarta.ee/xml/ns/persistence"
              xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -13,6 +15,7 @@
     <persistence-unit name="eburseal" transaction-type="JTA">
         <jta-data-source>java:jboss/datasources/EburSealDS</jta-data-source>
         <class>tn.supcom.eburseal.persistence.DiplomaRecord</class>
+        <class>tn.supcom.eburseal.persistence.Revision</class>
         <class>tn.supcom.eburseal.audit.AuditEvent</class>
         <exclude-unlisted-classes>true</exclude-unlisted-classes>
         <properties>
