@@ -61,4 +61,25 @@ class JsonBodiesTest {
             assertTrue(JsonBodies.issueRequest(body).isEmpty(), String.valueOf(body));
         }
     }
+
+
+    /** Wrong types and null are refused by the schema check, before any cast. */
+    @Test
+    void wrongTypesAndNullsAreRefusedBeforeAnyCast() {
+        for (String body : new String[] {
+                VALID_DIPLOMA.replace("\"title\":\"Licence\"", "\"title\":42"),              // number for a string
+                VALID_DIPLOMA.replace("\"title\":\"Licence\"", "\"title\":null"),            // null
+                VALID_DIPLOMA.replace("\"title\":\"Licence\"", "\"title\":[\"Licence\"]"),   // array
+                VALID_DIPLOMA.replace("\"year\":2026", "\"year\":null")}) {                  // null number
+            assertTrue(JsonBodies.diploma(body).isEmpty(), body);
+        }
+    }
+
+    /** Exponent bomb: a few characters for a huge number; refused at once, no exception. */
+    @Test
+    void exponentBombIsRefusedQuickly() {
+        String body = VALID_DIPLOMA.replace("\"year\":2026", "\"year\":1e999999999");
+        assertTimeoutPreemptively(java.time.Duration.ofSeconds(1),
+                () -> assertTrue(JsonBodies.diploma(body).isEmpty()));
+    }
 }

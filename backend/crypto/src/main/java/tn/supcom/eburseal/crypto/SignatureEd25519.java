@@ -6,11 +6,18 @@ import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.Signature;
+import java.security.SignatureException;
 import java.util.Objects;
 
 /**
- * SR-NRP-01 — Signature Ed25519 (JCA natif de Java) des octets canonisés JCS.
- * La vérification est fail-closed : tout problème donne « non valide ».
+ * SR-NRP-01 — Ed25519 signature (native Java JCA) of the JCS-canonicalized bytes.
+ * Verification distinguishes two failures that must never be confused:
+ * <ul>
+ *   <li>the signature is wrong (the diploma's fault): {@code false};</li>
+ *   <li>the server cannot verify (missing algorithm, unusable key: our fault): the
+ *       {@link GeneralSecurityException} propagates, so a misconfigured server never
+ *       declares a genuine diploma forged.</li>
+ * </ul>
  */
 public final class SignatureEd25519 {
 
@@ -38,17 +45,29 @@ public final class SignatureEd25519 {
         return new Sceau(kid, s.sign());
     }
 
-    public static boolean verifier(String kidAttendu, PublicKey cle, Object donnees, Sceau sceau) {
+    /**
+     * @return true only if the signature is valid for these data, this key and this kid
+     * @throws GeneralSecurityException the server cannot verify (configuration error),
+     *         which says nothing about the diploma
+     */
+    public static boolean verifier(String kidAttendu, PublicKey cle, Object donnees, Sceau sceau)
+            throws GeneralSecurityException {
         if (!kidAttendu.equals(sceau.kid())) {
-            return false;                                  // mauvaise version de clé
+            return false;                                  // wrong key version
         }
+        Signature s = Signature.getInstance(ALGO);         // NoSuchAlgorithmException: propagates
+        s.initVerify(cle);                                 // InvalidKeyException: propagates
+        byte[] canonical;
         try {
-            Signature s = Signature.getInstance(ALGO);
-            s.initVerify(cle);
-            s.update(Jcs.canoniser(donnees));
+            canonical = Jcs.canoniser(donnees);
+        } catch (IllegalArgumentException e) {
+            return false;                                  // not canonicalizable: could never have been signed
+        }
+        s.update(canonical);
+        try {
             return s.verify(sceau.valeur());
-        } catch (GeneralSecurityException | IllegalArgumentException e) {
-            return false;                                  // fail-closed
+        } catch (SignatureException e) {
+            return false;                                  // malformed signature bytes: the diploma's fault
         }
     }
 }
