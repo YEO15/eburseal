@@ -124,6 +124,7 @@ jobs:
         run: |
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/schema.sql
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/audit.sql      # C1: append-only audit log
+          psql -v ON_ERROR_STOP=1 -q -f deploy/db/history.sql    # Envers: append-only diploma history
           DB_PASSWORD=$(openssl rand -hex 24)
           echo "::add-mask::$DB_PASSWORD"
           echo "DB_PASSWORD=$DB_PASSWORD" >> "$GITHUB_ENV"
@@ -195,6 +196,12 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: ci-${{ github.run_id }}
         run: SERVER_LOG="$RUNNER_TEMP/wildfly.log" bash deploy/ci/audit-check.sh
+      - name: Diploma history (Envers) — complete, faithful, attributed, append-only
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        run: bash deploy/ci/history-check.sh
       - name: Intrusion detection — each attack detected, audited, blocked, then released
         env:
           API: https://localhost:8443/api-1.0/api

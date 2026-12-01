@@ -3,11 +3,12 @@ package tn.supcom.eburseal.api;
 import jakarta.json.Json;
 import jakarta.json.JsonConfig;
 import jakarta.json.JsonException;
-import jakarta.json.JsonNumber;
+
 import jakarta.json.JsonObject;
 import jakarta.json.JsonReader;
 import jakarta.json.JsonReaderFactory;
-import jakarta.json.JsonString;
+
+import jakarta.json.JsonValue.ValueType;
 import jakarta.json.stream.JsonParser;
 import jakarta.json.stream.JsonParser.Event;
 import tn.supcom.eburseal.commun.IssueRequest;
@@ -16,23 +17,27 @@ import tn.supcom.eburseal.commun.IssuedDiploma;
 import java.io.StringReader;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.Supplier;
 
 /**
  * Strict reading of request bodies (C2).
- * Malformed input never becomes an exception that could leak internal details:
- * it is an empty Optional, answered with a generic 400.
- * Refused: oversized body, invalid JSON, trailing data, duplicate keys,
- * missing or unknown fields, wrong types.
+ * Malformed input is an empty Optional, answered with a generic 400. Refused: oversized body,
+ * invalid JSON, trailing data, duplicate keys, missing or unknown fields, wrong types.
+ * Types are checked BEFORE use (no exception as control flow); only the two documented
+ * refusals of the constructors are caught. Anything else is a bug: it propagates to
+ * GlobalExceptionMapper (generic 500 + correlation id) instead of passing for a bad request.
  */
 final class JsonBodies {
 
     static final int MAX_BODY_CHARS = 4096;
 
-    private static final Set<String> REQUEST_FIELDS = Set.of("holderRef", "title", "year");
-    private static final Set<String> DIPLOMA_FIELDS =
-            Set.of("diplomaId", "institution", "holderRef", "title", "year", "kid", "signature");
+    /** Expected fields and their JSON types: exactly these, nothing more, nothing less. */
+    private static final Map<String, ValueType> REQUEST_SCHEMA = Map.of(
+            "holderRef", ValueType.STRING, "title", ValueType.STRING, "year", ValueType.NUMBER);
+    private static final Map<String, ValueType> DIPLOMA_SCHEMA = Map.of(
+            "diplomaId", ValueType.STRING, "institution", ValueType.STRING,
+            "holderRef", ValueType.STRING, "title", ValueType.STRING, "year", ValueType.NUMBER,
+            "kid", ValueType.STRING, "signature", ValueType.STRING);
 
     /** JSON-P reader that rejects duplicate keys, as in AuthResource and TokenService. */
     private static final JsonReaderFactory STRICT_JSON =
@@ -42,27 +47,36 @@ final class JsonBodies {
     }
 
     static Optional<IssueRequest> issueRequest(String body) {
-        return object(body, REQUEST_FIELDS).flatMap(json -> build(() -> new IssueRequest(
+        return object(body, REQUEST_SCHEMA).flatMap(json -> build(() -> new IssueRequest(
                 text(json, "holderRef"), text(json, "title"), integer(json, "year"))));
     }
 
     static Optional<IssuedDiploma> diploma(String body) {
-        return object(body, DIPLOMA_FIELDS).flatMap(json -> build(() -> new IssuedDiploma(
+        return object(body, DIPLOMA_SCHEMA).flatMap(json -> build(() -> new IssuedDiploma(
                 text(json, "diplomaId"), text(json, "institution"), text(json, "holderRef"),
                 text(json, "title"), integer(json, "year"), text(json, "kid"), text(json, "signature"))));
     }
 
-    /** A JSON object with exactly the expected fields, or empty. */
-    private static Optional<JsonObject> object(String body, Set<String> fields) {
+    /** A JSON object with exactly the schema's fields, each of the schema's type, or empty. */
+    private static Optional<JsonObject> object(String body, Map<String, ValueType> schema) {
         if (body == null || body.length() > MAX_BODY_CHARS || !singleValue(body)) {
             return Optional.empty();
         }
+        JsonObject json;
         try (JsonReader reader = STRICT_JSON.createReader(new StringReader(body))) {
-            JsonObject json = reader.readObject();
-            return json.keySet().equals(fields) ? Optional.of(json) : Optional.empty();
+            json = reader.readObject();
         } catch (JsonException | IllegalStateException e) {
-            return Optional.empty();
+            return Optional.empty();                // invalid JSON, duplicate key, not an object
         }
+        if (!json.keySet().equals(schema.keySet())) {
+            return Optional.empty();                // missing or unknown field (mass assignment)
+        }
+        for (Map.Entry<String, ValueType> field : schema.entrySet()) {
+            if (json.get(field.getKey()).getValueType() != field.getValue()) {
+                return Optional.empty();            // wrong type, including null
+            }
+        }
+        return Optional.of(json);
     }
 
     /**
@@ -90,20 +104,26 @@ final class JsonBodies {
         }
     }
 
-    /** Runs the record constructor (which validates every field); any refusal becomes empty. */
+    /**
+     * Runs the record constructor, which validates every field. Only its documented refusals
+     * become empty: IllegalArgumentException (format, range) and ArithmeticException
+     * (intValueExact: not an integer, or too large for an int).
+     */
     private static <T> Optional<T> build(Supplier<T> constructor) {
         try {
             return Optional.of(constructor.get());
-        } catch (RuntimeException e) {
+        } catch (IllegalArgumentException | ArithmeticException e) {
             return Optional.empty();
         }
     }
 
+    /** Safe: object() already checked that this field is a JSON string. */
     private static String text(JsonObject json, String name) {
-        return ((JsonString) json.get(name)).getString();      // not a string: ClassCastException
+        return json.getString(name);
     }
 
+    /** Safe cast: object() already checked that this field is a JSON number. */
     private static int integer(JsonObject json, String name) {
-        return ((JsonNumber) json.get(name)).intValueExact();  // not an integer: exception
+        return json.getJsonNumber(name).intValueExact();   // 2026.5 or 1e99: ArithmeticException
     }
 }

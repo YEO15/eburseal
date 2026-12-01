@@ -27,7 +27,7 @@ class DiplomaIssuerTest {
     }
 
     /** Helper: checks a diploma's signature against a public key. */
-    private static boolean verify(IssuedDiploma d, PublicKey key) {
+    private static boolean verify(IssuedDiploma d, PublicKey key) throws java.security.GeneralSecurityException {
         byte[] sig = Base64.getUrlDecoder().decode(d.signature());
         return SignatureEd25519.verifier(KID, key, d.signedPayload(),
                 new SignatureEd25519.Sceau(d.kid(), sig));
