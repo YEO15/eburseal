@@ -8,6 +8,11 @@ import jakarta.security.enterprise.authentication.mechanism.http.HttpMessageCont
 import jakarta.security.enterprise.CallerPrincipal;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import tn.supcom.eburseal.audit.AuditEventType;
+import tn.supcom.eburseal.audit.AuditLog;
+import tn.supcom.eburseal.audit.AuditOutcome;
+import tn.supcom.eburseal.audit.CorrelationId;
+import tn.supcom.eburseal.audit.LogHygiene;
 import tn.supcom.eburseal.iam.AccessClaims;
 import tn.supcom.eburseal.iam.InvalidTokenException;
 
@@ -38,29 +43,44 @@ public class BearerAuthenticationMechanism implements HttpAuthenticationMechanis
     @Inject
     AuthKeys keys;
 
+    @Inject
+    AuditLog audit;
+
     @Override
     public AuthenticationStatus validateRequest(HttpServletRequest request, HttpServletResponse response,
                                                 HttpMessageContext context) {
+        // C1: first code run for every request: its correlation id is created here and sent
+        // back on every response, error pages included.
+        response.setHeader(CorrelationId.HEADER, CorrelationId.of(request).toString());
         String header = request.getHeader("Authorization");
         if (header == null) {
             return context.doNothing();
         }
         if (header.length() <= PREFIX.length() || !header.regionMatches(true, 0, PREFIX, 0, PREFIX.length())) {
-            return unauthorized(response, context, "unsupported authorization scheme");
+            return unauthorized(request, response, context, "unsupported authorization scheme");
         }
         try {
             AccessClaims claims = keys.tokens().verify(header.substring(PREFIX.length()).strip());
             request.setAttribute(CLAIMS_ATTRIBUTE, claims);
             return context.notifyContainerAboutLogin(new CallerPrincipal(claims.subject()), Set.of(claims.role()));
         } catch (InvalidTokenException e) {
-            return unauthorized(response, context, e.getMessage());
+            return unauthorized(request, response, context, e.getMessage());
         }
     }
 
-    private static AuthenticationStatus unauthorized(HttpServletResponse response, HttpMessageContext context,
-                                                     String reason) {
-        LOG.fine(() -> "Bearer token refused: " + reason);
+    private AuthenticationStatus unauthorized(HttpServletRequest request, HttpServletResponse response,
+                                              HttpMessageContext context, String reason) {
+        LOG.fine(() -> "Bearer token refused: " + LogHygiene.neutralize(reason));
+        // The token is unverified: its subject is NOT trusted as actor, the token is never logged.
+        audit.tryRecord(AuditEventType.TOKEN_REJECTED, AuditOutcome.DENIED, AuditLog.ANONYMOUS,
+                endpoint(request), request);
         response.setHeader("WWW-Authenticate", "Bearer error=\"invalid_token\"");
         return context.responseUnauthorized();   // body: WEB-INF/errors/401.json (web.xml)
+    }
+
+    /** "METHOD:/path" inside the API, e.g. "POST:/api/diplomas" (whitelisted by the audit log). */
+    public static String endpoint(HttpServletRequest request) {
+        String path = request.getRequestURI().substring(request.getContextPath().length());
+        return request.getMethod() + ":" + path;
     }
 }

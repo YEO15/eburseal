@@ -100,4 +100,17 @@ class DiplomaVerifierTest {
                 .issue(REQUEST);
         assertEquals(Verdict.UNDETERMINED, v.verify(esatic));
     }
+
+    /**
+     * Server misconfiguration (trusted key of the wrong type): a GENUINE diploma must not be
+     * declared forged. Before the fix, InvalidKeyException became "false", i.e. FORGED.
+     */
+    @Test
+    void misconfiguredServerSaysUndeterminedNeverForged() throws Exception {
+        KeyPair wrongType = java.security.KeyPairGenerator.getInstance("EC").generateKeyPair();
+        var misconfigured = new DiplomaVerifier(Map.of(
+                SUPCOM_KID, new DiplomaVerifier.TrustedKey("supcom", wrongType.getPublic())));
+        assertEquals(Verdict.UNDETERMINED, misconfigured.verify(supcomDiploma()));
+    }
+
 }

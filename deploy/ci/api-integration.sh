@@ -54,9 +54,20 @@ ISSUE="{\"holderRef\":\"$HOLDER\",\"title\":\"Licence\",\"year\":2026}"
 echo "== Availability"
 call GET /info;                                             expect "GET /info" 200
 
+echo "== Correlation id (C1): one server-generated id per request, on every response"
+UUID_RE='[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}'
+cid() { grep -i '^x-correlation-id:' <<<"$HEADERS_OUT" | tr -d '\r' | awk '{print $2}'; }
+C1=$(cid); [[ $C1 =~ ^$UUID_RE$ ]] && pass "200 carries X-Correlation-Id" || fail "200 without correlation id"
+call GET /info;                                             C2=$(cid)
+[ -n "$C2" ] && [ "$C1" != "$C2" ] && pass "a new id for each request" || fail "correlation id reused"
+STATUS=$("${CURL[@]}" -H 'X-Correlation-Id: attacker-chosen' -D "$tmp/headers" -o /dev/null -w '%{http_code}' "$API/info")
+HEADERS_OUT=$(cat "$tmp/headers")
+[[ $(cid) =~ ^$UUID_RE$ ]] && pass "id sent by the client ignored" || fail "client-chosen correlation id accepted"
+
 echo "== Authentication"
 call POST /diplomas "$ISSUE";                               expect "issue without token" 401
 grep -qi '^www-authenticate: bearer' <<<"$HEADERS_OUT" && pass "401 announces Bearer" || fail "401 without WWW-Authenticate"
+[[ $(cid) =~ ^$UUID_RE$ ]] && pass "error responses carry the correlation id too" || fail "401 without correlation id"
 call POST /auth/login "{\"login\":\"ci-issuer\",\"password\":\"$WRONG\"}"; expect "login, wrong password" 401
 WRONG_BODY=$BODY_OUT
 call POST /auth/login "{\"login\":\"nobody\",\"password\":\"$HASH\"}";     expect "login, unknown account" 401

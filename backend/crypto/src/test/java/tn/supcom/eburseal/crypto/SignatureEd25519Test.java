@@ -68,5 +68,23 @@ class SignatureEd25519Test {
     void mauvaisKidEstRejete() throws Exception {
         var sceau = SignatureEd25519.signer("k1", paire.getPrivate(), DIPLOME);
         assertFalse(SignatureEd25519.verifier("k2", paire.getPublic(), DIPLOME, sceau));
+ 
     }
+
+    /** The server cannot verify (wrong key type): this must surface, not become "false". */
+    @Test
+    void unusableKeyIsReportedNotHiddenAsFalse() throws Exception {
+        var sceau = SignatureEd25519.signer("k1", paire.getPrivate(), DIPLOME);
+        var ecKey = java.security.KeyPairGenerator.getInstance("EC").generateKeyPair().getPublic();
+        assertThrows(java.security.InvalidKeyException.class,
+                () -> SignatureEd25519.verifier("k1", ecKey, DIPLOME, sceau));
+    }
+
+    /** Malformed signature bytes (wrong length) are the diploma's fault: false, no exception. */
+    @Test
+    void malformedSignatureBytesAreRejected() throws Exception {
+        var court = new SignatureEd25519.Sceau("k1", new byte[10]);
+        assertFalse(SignatureEd25519.verifier("k1", paire.getPublic(), DIPLOME, court));
+    }
+
 }

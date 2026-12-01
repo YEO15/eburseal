@@ -18,6 +18,9 @@ import jakarta.ws.rs.core.CacheControl;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import tn.supcom.eburseal.audit.AuditEventType;
+import tn.supcom.eburseal.audit.AuditLog;
+import tn.supcom.eburseal.audit.AuditOutcome;
 import tn.supcom.eburseal.security.AuthKeys;
 import tn.supcom.eburseal.security.LoginThrottle;
 import tn.supcom.eburseal.security.UserDirectory;
@@ -62,6 +65,9 @@ public class AuthResource {
     @Inject
     LoginThrottle throttle;
 
+    @Inject
+    AuditLog audit;
+
     @Context
     HttpServletRequest http;
 
@@ -77,8 +83,15 @@ public class AuthResource {
         String login = credentials.get()[0];
         byte[] password = credentials.get()[1].getBytes(StandardCharsets.US_ASCII);
         String client = http == null ? "unknown" : http.getRemoteAddr();
+        // Decoy accounts: names an attacker tries first, that never exist in EburSeal. The
+        // answer stays the normal one (401); the intrusion detector reacts at the first try.
+        if (DECOY_LOGINS.contains(login.toLowerCase(java.util.Locale.ROOT)) && users.find(login).isEmpty()) {
+            audit.tryRecord(AuditEventType.DECOY_TOUCHED, AuditOutcome.DENIED,
+                    login.toLowerCase(java.util.Locale.ROOT), "login", http);
+        }
 
         if (throttle.isBlocked(login, client)) {
+            audit.tryRecord(AuditEventType.LOGIN_THROTTLED, AuditOutcome.DENIED, actor(login), null, http);
             return builder(Response.Status.TOO_MANY_REQUESTS)
                     .header("Retry-After", throttle.retryAfter().toSeconds()).build();
         }
@@ -93,11 +106,16 @@ public class AuthResource {
         }
         if (!valid) {
             throttle.recordFailure(login, client);
-            LOG.info("Login refused");               // no login, no password, no CRLF injection in logs
+            // C1: the audit log keeps the account (or a pseudonym of an unknown name), never the
+            // password; the plain server log keeps nothing (no CRLF injection possible).
+            audit.tryRecord(AuditEventType.LOGIN_FAILURE, AuditOutcome.FAILURE, actor(login), null, http);
+            LOG.info("Login refused");
             return problem(Response.Status.UNAUTHORIZED);
         }
 
         throttle.recordSuccess(login);
+        // Fail-closed: no token is issued if the login cannot be audited.
+        audit.record(AuditEventType.LOGIN_SUCCESS, AuditOutcome.SUCCESS, login, null, http);
         try {
             UserDirectory.Account a = account.get();
             String token = keys.tokens().issue(a.login(), a.role(), a.institution());
@@ -112,6 +130,15 @@ public class AuthResource {
             LOG.warning("Token issuance failed");
             return problem(Response.Status.INTERNAL_SERVER_ERROR);
         }
+    }
+
+    /** Decoy account names (never real accounts, see deploy/wildfly users file rules). */
+    static final java.util.Set<String> DECOY_LOGINS =
+            java.util.Set.of("admin", "administrator", "root", "test", "eburseal");
+
+    /** Actor of a login attempt: the account if it exists, else a pseudonym of the typed name. */
+    private String actor(String login) {
+        return users.find(login).isPresent() ? login : audit.unknownLogin(login);
     }
 
     /** {"login": "...", "password": "<56 hex>"}; anything else is a 400, never an exception. */
