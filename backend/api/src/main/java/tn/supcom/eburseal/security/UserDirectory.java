@@ -1,86 +1,70 @@
 package tn.supcom.eburseal.security;
 
-import jakarta.annotation.PostConstruct;
 import jakarta.enterprise.context.ApplicationScoped;
-
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import java.util.Optional;
 import java.util.Set;
-import java.util.logging.Logger;
 import java.util.regex.Pattern;
+import tn.supcom.eburseal.persistence.AccountRecord;
+import tn.supcom.eburseal.persistence.InstitutionRecord;
 
 /**
- * Accounts allowed to log in.
+ * Accounts allowed to log in (task 14): read from PostgreSQL at EACH login, so a created,
+ * disabled or suspended account takes effect at once, without restarting WildFly.
  *
- * <p>TEMPORARY (until task B2, PostgreSQL): accounts are read at startup from a file
- * outside the repository, whose path is given by the system property
- * {@value #FILE_PROPERTY}. One account per line:
- * {@code login:ROLE:institution:$argon2id$...} (institution may be empty).
- * Lines starting with '#' are comments.
- *
- * <p>Fail-closed: no property, no file or an invalid line means fewer accounts, never
- * more. Invalid lines are skipped and reported by line number only (no content in logs).
+ * <p>Fail-closed: an invalid login, an unknown or disabled account, an account whose
+ * institution is missing or not ACTIVE, or a row breaking the rules gives "no account",
+ * never a guess. A database failure is not caught: the login answers a generic 500
+ * (GlobalExceptionMapper) instead of letting anybody in.
  */
 @ApplicationScoped
 public class UserDirectory {
 
-    public static final String FILE_PROPERTY = "eburseal.users.file";
-
-    private static final Logger LOG = Logger.getLogger(UserDirectory.class.getName());
     private static final Pattern LOGIN = Pattern.compile("[A-Za-z0-9._@-]{1,64}");
-    private static final Pattern INSTITUTION = Pattern.compile("([a-z0-9-]{2,40})?");
-    private static final Set<String> ROLES =
-            Set.of(Roles.UTILISATEUR, Roles.ADMINISTRATEUR, Roles.AUDITEUR, Roles.ISSUER);
+    private static final Set<String> ROLES = Set.of(Roles.UTILISATEUR, Roles.ADMINISTRATEUR,
+            Roles.AUDITEUR, Roles.ISSUER, Roles.INSTITUTION_ADMIN);
+    private static final Set<String> INSTITUTION_ROLES = Set.of(Roles.ISSUER, Roles.INSTITUTION_ADMIN);
 
-    /** What is stored for one account. The hash never leaves this package. */
+    /** What is needed to log in. The hash never leaves this package. */
     public record Account(String login, String role, String institution, String passwordHash) {
     }
 
-    private Map<String, Account> accounts = Map.of();
-
-    @PostConstruct
-    void init() {
-        String file = System.getProperty(FILE_PROPERTY);
-        if (file == null || file.isBlank()) {
-            LOG.warning("No account file configured (" + FILE_PROPERTY + "): nobody can log in");
-            return;
-        }
-        try {
-            accounts = parse(Files.readAllLines(Path.of(file), StandardCharsets.UTF_8));
-            LOG.info("Accounts loaded: " + accounts.size());
-        } catch (IOException | RuntimeException e) {
-            LOG.warning("Account file unreadable: nobody can log in");
-        }
-    }
-
-    static Map<String, Account> parse(List<String> lines) {
-        Map<String, Account> out = new HashMap<>();
-        int number = 0;
-        for (String raw : lines) {
-            number++;
-            String line = raw.strip();
-            if (line.isEmpty() || line.startsWith("#")) {
-                continue;
-            }
-            String[] f = line.split(":", 4);
-            if (f.length != 4 || !LOGIN.matcher(f[0]).matches() || !ROLES.contains(f[1])
-                    || !INSTITUTION.matcher(f[2]).matches() || !f[3].startsWith("$argon2id$")
-                    || out.containsKey(f[0])) {
-                LOG.warning("Account file: line " + number + " ignored (invalid or duplicate)");
-                continue;
-            }
-            out.put(f[0], new Account(f[0], f[1], f[2], f[3]));
-        }
-        return Map.copyOf(out);
-    }
+    @PersistenceContext(unitName = "eburseal")
+    EntityManager em;
 
     public Optional<Account> find(String login) {
-        return Optional.ofNullable(accounts.get(login));
+        if (login == null || !LOGIN.matcher(login).matches()) {
+            return Optional.empty();
+        }
+        AccountRecord account = em.find(AccountRecord.class, login);
+        if (account == null || account.institutionId() == null) {
+            return toAccount(account, null);
+        }
+        return toAccount(account, em.find(InstitutionRecord.class, account.institutionId()));
+    }
+
+    /**
+     * The decision, without database (unit-tested): an account may log in only if it is
+     * ACTIVE, has a known role, belongs to an ACTIVE institution when its role requires one,
+     * and to none otherwise.
+     */
+    static Optional<Account> toAccount(AccountRecord account, InstitutionRecord institution) {
+        if (account == null || !AccountRecord.ACTIVE.equals(account.status())
+                || !ROLES.contains(account.role())
+                || account.passwordHash() == null || !account.passwordHash().startsWith("$argon2id$")) {
+            return Optional.empty();
+        }
+        boolean needsInstitution = INSTITUTION_ROLES.contains(account.role());
+        if (needsInstitution != (account.institutionId() != null)) {
+            return Optional.empty();
+        }
+        if (needsInstitution && (institution == null
+                || !InstitutionRecord.ACTIVE.equals(institution.status())
+                || !account.institutionId().equals(institution.institutionId()))) {
+            return Optional.empty();
+        }
+        return Optional.of(new Account(account.login(), account.role(),
+                needsInstitution ? account.institutionId() : "", account.passwordHash()));
     }
 }

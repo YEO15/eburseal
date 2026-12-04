@@ -132,7 +132,7 @@ public class AuthResource {
         }
     }
 
-    /** Decoy account names (never real accounts, see deploy/wildfly users file rules). */
+    /** Decoy account names: never real accounts (enforced by deploy/db/accounts.sql, account_login_not_decoy). */
     static final java.util.Set<String> DECOY_LOGINS =
             java.util.Set.of("admin", "administrator", "root", "test", "eburseal");
 

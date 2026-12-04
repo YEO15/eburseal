@@ -10,8 +10,9 @@ import java.util.Arrays;
 import java.util.HexFormat;
 
 /**
- * Administration tool: prints one line of the account file
+ * Administration tool: prints one account line
  * ({@code login:ROLE:institution:$argon2id$...}) for a password typed without echo.
+ * Task 14: the lines are then imported into PostgreSQL with deploy/db/import-accounts.sh.
  *
  * <p>The stored value is Argon2id(SHA3-224(password)), matching what the client sends.
  * Usage: {@code java ... tn.supcom.eburseal.iam.AccountTool [--password-stdin] <login> <ROLE> [institution] [--append <file>]}

@@ -125,6 +125,8 @@ jobs:
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/schema.sql
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/audit.sql      # C1: append-only audit log
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/history.sql    # Envers: append-only diploma history
+          psql -v ON_ERROR_STOP=1 -q -f deploy/db/accounts.sql   # task 14: accounts and institutions
+          bash deploy/db/import-accounts.sh "$RUNNER_TEMP/users.txt"   # same script as in production
           DB_PASSWORD=$(openssl rand -hex 24)
           echo "::add-mask::$DB_PASSWORD"
           echo "DB_PASSWORD=$DB_PASSWORD" >> "$GITHUB_ENV"
@@ -141,8 +143,7 @@ jobs:
             "$W/bin/jboss-cli.sh" --connect --command=':read-attribute(name=server-state)' 2>/dev/null | grep -q running && break
             sleep 2
           done
-          echo "security.users.file=$RUNNER_TEMP/users.txt" > "$RUNNER_TEMP/security.properties"
-          "$W/bin/jboss-cli.sh" --connect --file=deploy/wildfly/cli/security.cli --properties="$RUNNER_TEMP/security.properties"
+          "$W/bin/jboss-cli.sh" --connect --file=deploy/wildfly/cli/security.cli
           # A3 : coffre de secrets + clés de signature (sans elles, l'API refuse de démarrer)
           # B2: the database password goes into the same credential store (stdin, encrypted)
           printf '%s' "$DB_PASSWORD" | JBOSS_HOME="$W" bash deploy/wildfly/secrets.sh --db-password-stdin
@@ -202,6 +203,14 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: ci-${{ github.run_id }}
         run: bash deploy/ci/history-check.sh
+      - name: Accounts in the database (task 14) — live changes, rules enforced by PostgreSQL
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        run: bash deploy/ci/accounts-check.sh
       - name: Intrusion detection — each attack detected, audited, blocked, then released
         env:
           API: https://localhost:8443/api-1.0/api
