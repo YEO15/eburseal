@@ -17,13 +17,13 @@
 #  - values reach psql through its standard input, never on a command line (visible to
 #    every process), and hashes are never printed.
 set -euo pipefail
-cd /   # run from anywhere, even a directory the postgres account cannot enter
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 [ $# -eq 1 ] || die "usage: import-accounts.sh <accounts-file>"
 [ -r "$1" ] || die "cannot read $1"
-FILE=$(readlink -f "$1")
+FILE=$(readlink -f "$1")   # resolved BEFORE leaving the current directory
+cd /   # run from anywhere, even a directory the postgres account cannot enter
 
 if [ -n "${PGHOST-}" ]; then
     pg() { psql -v ON_ERROR_STOP=1 -qtAX "$@"; }
