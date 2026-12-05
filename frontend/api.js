@@ -99,6 +99,7 @@ export const MESSAGES = {
     401: "Session expirée ou identifiants incorrects : reconnectez-vous.",
     403: "Accès refusé.",
     404: "Élément introuvable.",
+    409: "Cette opération n'est pas possible dans l'état actuel.",
     413: "Fichier trop volumineux.",
     429: "Trop de tentatives : réessayez plus tard.",
     network: "Service indisponible : vérifiez votre connexion et réessayez.",
@@ -175,7 +176,8 @@ export async function api(path, { method = "GET", json, body, contentType, auth 
  */
 const SAFE_ATTRIBUTES = new Set(["id", "for", "type", "name", "value", "role", "href", "colspan",
     "aria-label", "aria-live", "aria-current", "autocomplete", "required", "maxlength", "minlength",
-    "pattern", "accept", "disabled", "hidden"]);
+    "pattern", "accept", "disabled", "hidden", "readonly", "placeholder", "spellcheck", "autocapitalize",
+    "aria-describedby", "aria-invalid", "data-label"]);
 
 export function el(tag, { text, className, ...attributes } = {}, ...children) {
     const node = document.createElement(tag);
@@ -198,9 +200,43 @@ export function el(tag, { text, className, ...attributes } = {}, ...children) {
     return node;
 }
 
+/**
+ * An icon of /icons.svg (same origin: no external resource, nothing to allow in the CSP).
+ * Decorative only: always placed next to a text, hidden from screen readers.
+ */
+const ICON = /^[a-z-]{1,32}$/;
+const SVG = "http://www.w3.org/2000/svg";
+
+export function icon(name) {
+    if (!ICON.test(name)) {
+        throw new Error("invalid icon name");
+    }
+    const svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("class", "icon");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    const use = document.createElementNS(SVG, "use");
+    use.setAttribute("href", "/icons.svg#" + name);
+    svg.append(use);
+    return svg;
+}
+
+/** Puts an icon in front of the text of an element that has none yet (static buttons, links). */
+export function withIcon(node, name) {
+    if (!(node.firstChild instanceof SVGElement)) {
+        node.prepend(icon(name));
+    }
+    return node;
+}
+
+const NOTICE_ICONS = { ok: "circle-check", error: "alert-circle", info: "info-circle" };
+
 /** Shows a message in a status element (role="status"), with a CSS class: ok, error, info. */
 export function say(target, text, kind = "info") {
     target.className = "notice " + kind;
-    target.textContent = text;
+    target.replaceChildren();
+    if (text !== "") {
+        target.append(icon(NOTICE_ICONS[kind] || "info-circle"), document.createTextNode(text));
+    }
     target.hidden = text === "";
 }

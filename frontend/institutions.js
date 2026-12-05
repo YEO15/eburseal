@@ -1,0 +1,208 @@
+/*
+ * Task 19: institutions, for the platform administrator (API: /platform/institutions, task 15).
+ * The checks below only help the user: the server applies the same rules, and more.
+ */
+import { api, el, say, withIcon } from "./api.js";
+import { action, ask, clearLink, emptyState, pill, searchFor, showLink, table } from "./ui.js";
+
+const ID = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])$/;
+const NAME = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .,'’&()/-]{0,118}[\p{L}\p{M}\p{N}.)]$/u;
+const LOGIN = /^[A-Za-z0-9._@-]{3,64}$/;
+
+const count = document.getElementById("inst-count");
+const content = document.getElementById("inst-content");
+const linkSlot = document.getElementById("inst-link");
+const addButton = withIcon(document.getElementById("inst-add"), "plus");
+const form = document.getElementById("inst-form");
+const nameField = document.getElementById("inst-name");
+const idField = document.getElementById("inst-id");
+const adminField = document.getElementById("inst-admin");
+const formMessage = document.getElementById("inst-form-message");
+const createButton = document.getElementById("inst-create");
+const cancelButton = document.getElementById("inst-cancel");
+let notice = null;
+let idEdited = false;
+
+/** Called by staff.js each time the view is shown. */
+export function showInstitutions(noticeElement) {
+    notice = noticeElement;
+    load();
+}
+
+/** Called at logout: nothing of the previous session stays on screen. */
+export function resetInstitutions() {
+    closeForm();
+    clearLink(linkSlot);
+    content.replaceChildren();
+    count.textContent = "";
+}
+
+async function load() {
+    const answer = await api("/platform/institutions");
+    if (!answer.ok || !answer.data || !Array.isArray(answer.data.institutions)) {
+        if (answer.status !== 401) {
+            say(notice, answer.message, "error");
+        }
+        return;
+    }
+    render(answer.data.institutions);
+}
+
+function render(institutions) {
+    const n = institutions.length;
+    count.textContent = n === 0 ? "" : n + (n > 1 ? " établissements membres" : " établissement membre");
+    if (n === 0) {
+        const first = el("button", { type: "button", className: "primary" }, "Ajouter un établissement");
+        first.addEventListener("click", openForm);
+        content.replaceChildren(emptyState("building", "Ajoutez le premier établissement",
+            "Il recevra son propre cachet numérique et son responsable un lien pour activer son compte.",
+            withIcon(first, "plus")));
+        return;
+    }
+    const list = table(["Établissement", "Identifiant", "État"], institutions.map((i) => ({
+        cells: [String(i.name), el("span", { className: "muted", text: String(i.institutionId) }), pill(i.status)],
+        actions: actionsFor(i),
+        search: i.name + " " + i.institutionId
+    })));
+    content.replaceChildren(searchFor(list, "Rechercher un établissement"), list);
+}
+
+function actionsFor(institution) {
+    const name = String(institution.name);
+    const id = String(institution.institutionId);
+    if (institution.status === "ACTIVE") {
+        return [
+            action("user-plus", "Nouveau responsable", () => inviteAdmin(id, name)),
+            action("player-pause", "Suspendre", () => changeStatus(id, name, "SUSPENDED"))
+        ];
+    }
+    return [action("player-play", "Réactiver", () => changeStatus(id, name, "ACTIVE"))];
+}
+
+// ------------------------------------------------------------------ creation
+
+function openForm() {
+    clearLink(linkSlot);
+    form.hidden = false;
+    addButton.hidden = true;
+    nameField.focus();
+}
+
+function closeForm() {
+    form.reset();
+    idEdited = false;
+    for (const field of [nameField, idField, adminField]) {
+        field.removeAttribute("aria-invalid");
+    }
+    say(formMessage, "");
+    form.hidden = true;
+    addButton.hidden = false;
+}
+
+addButton.addEventListener("click", openForm);
+cancelButton.addEventListener("click", () => {
+    closeForm();
+    addButton.focus();
+});
+
+/** Suggests the short identifier from the name, until the user types one himself. */
+nameField.addEventListener("input", () => {
+    if (!idEdited) {
+        idField.value = nameField.value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "");
+    }
+});
+idField.addEventListener("input", () => {
+    idEdited = idField.value !== "";
+});
+
+form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const name = nameField.value.trim().replace(/\s+/g, " ");
+    const institutionId = idField.value.trim();
+    const adminLogin = adminField.value.trim();
+    const problem = !NAME.test(name) ? [nameField, "Saisissez le nom complet de l'établissement (2 à 120 caractères)."]
+        : !ID.test(institutionId) || institutionId.includes("--")
+            ? [idField, "L'identifiant court contient 2 à 40 minuscules, chiffres ou tirets."]
+            : !LOGIN.test(adminLogin) ? [adminField, "L'identifiant du responsable contient 3 à 64 caractères "
+                + "(lettres, chiffres, point, tiret, @)."] : null;
+    for (const field of [nameField, idField, adminField]) {
+        field.removeAttribute("aria-invalid");
+    }
+    if (problem !== null) {
+        problem[0].setAttribute("aria-invalid", "true");
+        say(formMessage, problem[1], "error");
+        problem[0].focus();
+        return;
+    }
+    createButton.disabled = true;
+    const answer = await api("/platform/institutions", { method: "POST", json: { institutionId, name, adminLogin } });
+    createButton.disabled = false;
+    if (answer.ok && answer.data && answer.data.activation) {
+        closeForm();
+        say(notice, name + " a rejoint EburSeal.", "ok");
+        showLink(linkSlot, answer.data.activation);
+        load();
+    } else if (answer.status === 409) {
+        say(formMessage, "Cet établissement existe déjà, ou cet identifiant de responsable est déjà utilisé.", "error");
+    } else if (answer.status === 400) {
+        say(formMessage, "Ces informations ne sont pas acceptées : choisissez un autre identifiant.", "error");
+    } else if (answer.status !== 401) {
+        say(formMessage, answer.message, "error");
+    }
+});
+
+// ------------------------------------------------------------------ actions on a row
+
+async function inviteAdmin(id, name) {
+    const login = await ask({
+        title: "Nouveau responsable pour " + name,
+        text: "Un lien d'invitation sera créé. Transmettez-le à la personne concernée.",
+        confirm: "Créer le lien",
+        field: {
+            label: "Identifiant du responsable",
+            check: (value) => LOGIN.test(value) ? "" : "3 à 64 caractères : lettres, chiffres, point, tiret, @."
+        }
+    });
+    if (login === null) {
+        return;
+    }
+    const answer = await api("/platform/institutions/" + encodeURIComponent(id) + "/admins",
+        { method: "POST", json: { login } });
+    if (answer.ok && answer.data) {
+        showLink(linkSlot, answer.data);
+    } else if (answer.status === 409) {
+        say(notice, "Cet identifiant est déjà utilisé, ou une invitation est déjà en cours pour lui.", "error");
+    } else if (answer.status === 400) {
+        say(notice, "Cet identifiant n'est pas accepté : choisissez-en un autre.", "error");
+    } else if (answer.status !== 401) {
+        say(notice, answer.message, "error");
+    }
+}
+
+async function changeStatus(id, name, status) {
+    const suspend = status === "SUSPENDED";
+    const confirmed = await ask(suspend ? {
+        title: "Suspendre " + name + " ?",
+        text: "Ses membres ne pourront plus se connecter ni émettre de diplômes. "
+            + "Les diplômes déjà émis resteront vérifiables.",
+        confirm: "Suspendre",
+        danger: true
+    } : {
+        title: "Réactiver " + name + " ?",
+        text: "Ses membres pourront de nouveau se connecter et émettre des diplômes.",
+        confirm: "Réactiver"
+    });
+    if (confirmed === null) {
+        return;
+    }
+    const answer = await api("/platform/institutions/" + encodeURIComponent(id) + "/status",
+        { method: "POST", json: { status } });
+    if (answer.ok) {
+        say(notice, suspend ? name + " a été suspendu. Ses membres ne peuvent plus se connecter."
+            : name + " a été réactivé.", "ok");
+        load();
+    } else if (answer.status !== 401) {
+        say(notice, answer.message, "error");
+    }
+}
