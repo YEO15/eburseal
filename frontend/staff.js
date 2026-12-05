@@ -45,6 +45,7 @@ function route() {
     for (const name of Object.keys(VIEWS)) {
         document.getElementById("view-" + name).hidden = name !== view;
     }
+    document.body.dataset.view = view;          // the login view takes the whole screen (style.css)
     for (const link of nav.querySelectorAll("a")) {
         if (link.getAttribute("href") === "#/" + view) {
             link.setAttribute("aria-current", "page");
@@ -102,11 +103,23 @@ const loginPassword = document.getElementById("login-password");
 const loginSubmit = document.getElementById("login-submit");
 const loginMessage = document.getElementById("login-message");
 
+const loginReveal = document.getElementById("login-reveal");
+loginReveal.addEventListener("click", () => {
+    const shown = loginPassword.type === "text";
+    loginPassword.type = shown ? "password" : "text";
+    loginReveal.setAttribute("aria-pressed", String(!shown));
+    loginReveal.textContent = shown ? "Afficher" : "Masquer";
+    loginPassword.focus();
+});
+
 loginForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const login = loginId.value.trim();
     const password = loginPassword.value;
     loginPassword.value = "";                       // the clear password is not kept in the page
+    loginPassword.type = "password";
+    loginReveal.setAttribute("aria-pressed", "false");
+    loginReveal.textContent = "Afficher";
     if (!LOGIN.test(login) || password === "") {
         say(loginMessage, "Saisissez un identifiant valide et un mot de passe.", "error");
         return;
