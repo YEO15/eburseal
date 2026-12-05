@@ -37,12 +37,14 @@
           <label for="login-id">Identifiant</label>
           <input id="login-id" type="text" autocomplete="username" maxlength="64" required
                  spellcheck="false" autocapitalize="off">
-          <label for="login-password">Mot de passe</label>
-          <div class="password-field">
-            <input id="login-password" type="password" autocomplete="current-password" maxlength="256" required>
+          <!-- The show / hide button sits next to the label, not inside the field: password
+               managers draw their own icon inside the field and would cover it. -->
+          <div class="field-head">
+            <label for="login-password">Mot de passe</label>
             <button type="button" id="login-reveal" class="reveal" aria-pressed="false"
                     aria-controls="login-password">Afficher</button>
           </div>
+          <input id="login-password" type="password" autocomplete="current-password" maxlength="256" required>
           <p id="login-message" role="status" aria-live="polite" hidden></p>
           <button type="submit" id="login-submit">Se connecter</button>
           <p class="auth-alt">Vous êtes un recruteur ? <a href="/">Vérifier un diplôme</a></p>
