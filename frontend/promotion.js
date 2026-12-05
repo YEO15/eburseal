@@ -13,11 +13,13 @@ import { ZipWriter } from "./zip.js";
 
 // Same rules as the server (template/DiplomaText.java): a line refused here would be refused there.
 const NAME = /^[\p{L}\p{M}][\p{L}\p{M} '’.-]{0,118}[\p{L}\p{M}.]$/u;
-const TITLE = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .,'’()/&-]{0,118}[\p{L}\p{M}\p{N}.)]$/u;
+// The title is also signed (contract v5): letters, digits, space and . , ' ( ) - only, 120 at most.
+const TITLE = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .,'()-]{0,118}[\p{L}\p{M}\p{N}.)]$/u;
 const MENTION = /^[\p{L}\p{M}][\p{L}\p{M} '’-]{0,38}[\p{L}\p{M}]$/u;
-const HOLDER = /^[A-Z0-9][A-Z0-9./-]{0,39}$/;
+const HOLDER = /^[A-Z0-9][A-Z0-9._/-]{0,63}$/;
 const SPACES = /[\s   ]+/g;
 const PARALLEL = 2;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PER_ZIP = 100;
 const MAX_ATTEMPTS = 4;
 
@@ -148,10 +150,10 @@ function stepDiploma() {
     form.noValidate = true;
     form.addEventListener("submit", (event) => {
         event.preventDefault();
-        const t = clean(title.value);
+        const t = clean(title.value).replace(/’/g, "'");   // the signed title uses the plain apostrophe
         const y = Number(year.value);
         if (!TITLE.test(t)) {
-            say(message, "Saisissez l'intitulé du diplôme (lettres, chiffres et ponctuation simple).", "error");
+            say(message, "Saisissez l'intitulé du diplôme : lettres, chiffres, espaces et . , ' ( ) - seulement, 120 caractères au plus.", "error");
             title.focus();
         } else if (!Number.isInteger(y) || y < 1950 || y > 2100) {
             say(message, "Saisissez l'année de la promotion, par exemple " + new Date().getFullYear() + ".", "error");
@@ -407,7 +409,7 @@ async function stepCheck() {
 
 function stepIssue() {
     steps(3);
-    const queue = { todo: [...state.ready], done: [], failed: [], running: 0, paused: false, stopped: false,
+    const queue = { todo: [...state.ready], done: [], failed: [], already: [], running: 0, paused: false, stopped: false,
         finished: false, waitUntil: 0, zip: new ZipWriter(), parts: [], started: Date.now() };
     state.queue = queue;
     const bar = el("span");
@@ -450,10 +452,11 @@ function stepIssue() {
             "Gardez cette page ouverte jusqu'à la fin : les diplômes sont préparés dans votre navigateur.")));
 
     function render() {
-        const total = queue.done.length + queue.failed.length + queue.todo.length + queue.running;
-        const finished = queue.done.length + queue.failed.length;
+        const total = queue.done.length + queue.failed.length + queue.already.length + queue.todo.length + queue.running;
+        const finished = queue.done.length + queue.failed.length + queue.already.length;
         bar.style.width = (total ? Math.round(100 * finished / total) : 100) + "%";
         counts.textContent = queue.done.length + " / " + total + " diplômes scellés"
+            + (queue.already.length ? " · " + queue.already.length + " déjà émis" : "")
             + (queue.failed.length ? " · " + queue.failed.length + " en échec" : "");
         const elapsed = (Date.now() - queue.started) / 1000;
         const left = queue.todo.length + queue.running;
@@ -463,14 +466,16 @@ function stepIssue() {
             : queue.paused ? "En pause."
             : queue.waitUntil > Date.now() ? "Le service est très sollicité : reprise automatique dans quelques secondes."
                 : queue.finished ? (queue.failed.length ? "Terminé, avec des échecs : vous pouvez les réessayer."
-                    : "Terminé. Tous les diplômes sont scellés.") : "Scellement en cours…";
+                    : queue.already.length ? "Terminé. Certains diplômes avaient déjà été émis : voir la liste ci-dessous."
+                        : "Terminé. Tous les diplômes sont scellés.") : "Scellement en cours…";
         pause.hidden = queue.finished;
         pause.replaceChildren(icon(queue.paused ? "player-play" : "player-pause"),
             queue.paused ? "Reprendre" : "Mettre en pause");
         retry.hidden = !queue.finished || queue.failed.length === 0;
         report.hidden = !queue.finished;
-        failedList.hidden = queue.failed.length === 0;
-        failedList.replaceChildren(...queue.failed.map((f) => el("li", {},
+        failedList.hidden = queue.failed.length + queue.already.length === 0;
+        failedList.replaceChildren(...[...queue.already.map((a) => ({ line: a.line, reason: ALREADY }))
+            , ...queue.failed].map((f) => el("li", {},
             el("span", { className: "line", text: "Ligne " + f.line.number }),
             el("span", { text: f.line.name + " : " + f.reason }))));
     }
@@ -478,8 +483,8 @@ function stepIssue() {
     async function seal(line) {
         for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             const answer = await api("/diplomas", { method: "POST", as: "blob", timeout: 90000, json: {
-                holderId: line.holderId, holderName: line.name, mention: line.mention,
-                title: state.title, year: state.year, issuedOn: state.issuedOn
+                name: line.name, title: state.title, mention: line.mention || undefined,
+                year: state.year, issuedOn: state.issuedOn, holderId: line.holderId
             } });
             if (queue.stopped) {
                 return null;
@@ -501,6 +506,11 @@ function stepIssue() {
                 throw new Failure("session terminée : reconnectez-vous puis reprenez");
             }
             if (answer.status === 409) {
+                // Contract v5: same holder, title and year already issued; the server names that diploma.
+                const existing = answer.headers.get("Diploma-Id") || "";
+                if (UUID.test(existing)) {
+                    throw new Duplicate(existing);
+                }
                 queue.paused = true;
                 throw new Failure("le modèle de diplôme n'est plus disponible");
             }
@@ -526,7 +536,9 @@ function stepIssue() {
                     closeZip();
                 }
             } catch (error) {
-                if (queue.paused) {
+                if (error instanceof Duplicate) {
+                    queue.already.push({ line, diplomaId: error.diplomaId });   // not an error: never retried
+                } else if (queue.paused) {
                     queue.todo.unshift(line);            // session ended: done again after the new login
                 } else {
                     queue.failed.push({ line, reason: error instanceof Failure ? error.message : "erreur inattendue" });
@@ -572,6 +584,16 @@ function stepIssue() {
 class Failure extends Error {
 }
 
+/** The diploma was already issued (same holder, title and year): a new copy is asked from "Diplômes émis". */
+class Duplicate extends Error {
+    constructor(diplomaId) {
+        super("already issued");
+        this.diplomaId = diplomaId;
+    }
+}
+
+const ALREADY = "déjà émis : demandez une nouvelle copie depuis « Diplômes émis »";
+
 function fileName(line) {
     return String(line.number).padStart(4, "0") + "_" + slug(line.holderId) + "_" + slug(line.name).slice(0, 60) + ".pdf";
 }
@@ -587,6 +609,9 @@ function reportCsv(queue) {
     const rows = [["Ligne", "Matricule", "Nom et prénoms", "État", "Identifiant du diplôme", "Numéro de copie"]];
     for (const d of queue.done) {
         rows.push([d.line.number, d.line.holderId, d.line.name, "Scellé", d.diplomaId, d.copyId]);
+    }
+    for (const a of queue.already) {
+        rows.push([a.line.number, a.line.holderId, a.line.name, "Déjà émis (nouvelle copie depuis « Diplômes émis »)", a.diplomaId, ""]);
     }
     for (const f of queue.failed) {
         rows.push([f.line.number, f.line.holderId, f.line.name, "Échec : " + f.reason, "", ""]);
