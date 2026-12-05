@@ -11,3 +11,17 @@ button:disabled { opacity: 0.6; cursor: wait; }
 .authentic { background: #e6f4ea; color: #1e6b34; }
 .forged { background: #fde8e8; color: #9b1c1c; }
 .undetermined { background: #fff4e5; color: #8a5300; }
+/* Task 17: shared layout of the professional area (staff.html) */
+[hidden] { display: none !important; }
+.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 12px 16px; background: #14325c; color: #fff; }
+.topbar .brand { color: #fff; font-weight: 700; text-decoration: none; margin-right: auto; }
+.topbar nav { display: flex; gap: 12px; }
+.topbar nav a { color: #dbe4f0; text-decoration: none; padding: 4px 8px; border-radius: 4px; }
+.topbar nav a[aria-current="page"] { background: #fff; color: #14325c; }
+.topbar #whoami { font-size: 14px; color: #dbe4f0; }
+button.secondary { margin-top: 0; background: transparent; border: 1px solid #dbe4f0; }
+.notice { padding: 12px; border-radius: 6px; font-weight: 600; }
+.notice.ok { background: #e6f4ea; color: #1e6b34; }
+.notice.error { background: #fde8e8; color: #9b1c1c; }
+.notice.info { background: #eef3fa; color: #14325c; }
+main > section + section, main > p + section { margin-top: 16px; }

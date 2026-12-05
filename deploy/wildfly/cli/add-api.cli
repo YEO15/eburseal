@@ -16,8 +16,10 @@ set aliasTo=`:resolve-expression(expression=${api.aliases})`
 set logPrefix=`:resolve-expression(expression=${api.context}-${api.name})`
 # EBURSEAL (CORS) : l'expression d'origine perdait ses « \\ » à l'exécution : « . » devenait « n'importe quel
 # caractère » (https://evileburseal.tld était accepté) et le port n'était jamais reconnu. Nouvelle règle, sans
-# antislash : https:// + sous-domaines éventuels + notre domaine + port facultatif, et rien d'autre.
-set corsRegex=`:resolve-expression(expression="regex(pattern='^https://([a-zA-Z0-9-]+[.])*${api.domains}(:[0-9]{1,5})?$',value=%{i,Origin},full-match=true)")`
+# antislash : https:// + notre domaine + port facultatif, et rien d'autre.
+# EBURSEAL (tâche 17) : seul le site public (www. ou domaine nu) appelle l'API depuis un navigateur ;
+# un autre sous-domaine (même compromis ou créé par erreur) ne reçoit plus les en-têtes CORS.
+set corsRegex=`:resolve-expression(expression="regex(pattern='^https://(www[.])?${api.domains}(:[0-9]{1,5})?$',value=%{i,Origin},full-match=true)")`
 set escaped=\"$corsRegex\"
 
 # 1. Hôte et journal d'accès (bloc d'origine, déjà relançable)
@@ -102,6 +104,14 @@ end-if
 if (outcome != success) of /subsystem=undertow/server=default-server/host=$apiHost/filter-ref="Access-Control-Max-Age":read-resource
     /subsystem=undertow/server=default-server/host=$apiHost/filter-ref="Access-Control-Max-Age":add(predicate=$escaped)
 end-if
+# EBURSEAL (tâche 17) : les blocs ci-dessus ne créent une référence que si elle manque ; on réécrit
+# donc la règle d'origine à chaque déploiement, pour que la nouvelle s'applique aussi à l'existant.
+/subsystem=undertow/server=default-server/host=$apiHost/filter-ref="Access-Control-Allow-Origin":write-attribute(name=predicate,value=$escaped)
+/subsystem=undertow/server=default-server/host=$apiHost/filter-ref="Access-Control-Allow-Methods":write-attribute(name=predicate,value=$escaped)
+/subsystem=undertow/server=default-server/host=$apiHost/filter-ref="Access-Control-Allow-Headers":write-attribute(name=predicate,value=$escaped)
+/subsystem=undertow/server=default-server/host=$apiHost/filter-ref="Access-Control-Expose-Headers":write-attribute(name=predicate,value=$escaped)
+/subsystem=undertow/server=default-server/host=$apiHost/filter-ref="Access-Control-Allow-Credentials":write-attribute(name=predicate,value=$escaped)
+/subsystem=undertow/server=default-server/host=$apiHost/filter-ref="Access-Control-Max-Age":write-attribute(name=predicate,value=$escaped)
 
 # EBURSEAL : la création d'un hôte n'est prise en compte qu'après rechargement
 reload
