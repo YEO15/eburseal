@@ -124,6 +124,14 @@ public class KeyVault {
         };
     }
 
+    /** Task 15: the id of the institution's ACTIVE key, for the platform administrator's list. */
+    public Optional<String> activeKid(String institution) {
+        if (institution == null || !INSTITUTION.matcher(institution).matches()) {
+            return Optional.empty();
+        }
+        return active(institution).map(InstitutionKeyRecord::kid);
+    }
+
     /** Creates the institution's new ACTIVE key and retires the previous one. Returns its kid. */
     @Transactional
     public String rotate(String institution) {

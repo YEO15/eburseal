@@ -1,0 +1,192 @@
+package tn.supcom.eburseal.onboarding;
+
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import jakarta.transaction.Transactional;
+import java.time.Instant;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import tn.supcom.eburseal.keys.KeyVault;
+import tn.supcom.eburseal.persistence.AccountRecord;
+import tn.supcom.eburseal.persistence.ActivationRecord;
+import tn.supcom.eburseal.persistence.InstitutionRecord;
+import tn.supcom.eburseal.security.AuthKeys;
+import tn.supcom.eburseal.security.Roles;
+
+/**
+ * Task 15: a new institution joins EburSeal.
+ *
+ * <ol>
+ *   <li>The platform administrator creates it: the institution, its first key (task 13) and a
+ *       single-use activation link for its administrator, in ONE transaction.</li>
+ *   <li>The administrator hands the link over (no e-mail server: out of band, on purpose).</li>
+ *   <li>The institution's administrator opens it and chooses a password: the account is
+ *       created, the link deleted. Only the SHA-256 of the token is ever stored.</li>
+ * </ol>
+ * Inputs are already validated (OnboardingRules); every method re-checks the state it relies on.
+ */
+@ApplicationScoped
+public class Onboarding {
+
+    /** Why a request could not be served; the resource turns it into an HTTP status. */
+    public enum Refusal { NOT_FOUND, CONFLICT, NOT_ACTIVE }
+
+    public static final class RefusedException extends Exception {
+        private final Refusal reason;
+
+        RefusedException(Refusal reason) {
+            super(reason.name(), null, false, false);
+            this.reason = reason;
+        }
+
+        public Refusal reason() {
+            return reason;
+        }
+    }
+
+    /** What the administrator hands over. The token exists only in this answer. */
+    public record Activation(String login, String token, Instant expiresAt) {
+    }
+
+    public record Created(String institutionId, String kid, Activation activation) {
+    }
+
+    public record Listed(String institutionId, String name, String status, String kid) {
+    }
+
+    /** The account created by an activation (for the audit log). */
+    public record Activated(String login, String institutionId) {
+    }
+
+    @PersistenceContext(unitName = "eburseal")
+    EntityManager em;
+
+    @Inject
+    KeyVault keys;
+
+    @Inject
+    AuthKeys auth;
+
+    public List<Listed> list() {
+        return em.createQuery("SELECT i FROM InstitutionRecord i ORDER BY i.institutionId", InstitutionRecord.class)
+                .setMaxResults(500)
+                .getResultList().stream()
+                .map(i -> new Listed(i.institutionId(), i.name(), i.status(),
+                        keys.activeKid(i.institutionId()).orElse(null)))
+                .toList();
+    }
+
+    @Transactional(rollbackOn = RefusedException.class)
+    public Created createInstitution(String institutionId, String name, String adminLogin, String createdBy)
+            throws RefusedException {
+        if (em.find(InstitutionRecord.class, institutionId) != null) {
+            throw new RefusedException(Refusal.CONFLICT);
+        }
+        em.persist(new InstitutionRecord(institutionId, name, InstitutionRecord.ACTIVE));
+        em.flush();                                      // the key references the institution
+        String kid = keys.rotate(institutionId);
+        Activation activation = newActivation(adminLogin, Roles.INSTITUTION_ADMIN, institutionId, createdBy);
+        return new Created(institutionId, kid, activation);
+    }
+
+    /** A new administrator for an existing, ACTIVE institution (the first one lost, or a second one). */
+    @Transactional(rollbackOn = RefusedException.class)
+    public Activation inviteAdmin(String institutionId, String login, String createdBy) throws RefusedException {
+        InstitutionRecord institution = em.find(InstitutionRecord.class, institutionId);
+        if (institution == null) {
+            throw new RefusedException(Refusal.NOT_FOUND);
+        }
+        if (!InstitutionRecord.ACTIVE.equals(institution.status())) {
+            throw new RefusedException(Refusal.NOT_ACTIVE);
+        }
+        return newActivation(login, Roles.INSTITUTION_ADMIN, institutionId, createdBy);
+    }
+
+    /**
+     * ACTIVE or SUSPENDED. A suspended institution's staff can no longer log in (UserDirectory)
+     * nor activate a link; its diplomas stay verifiable, marked as such (KeyVault.lookup).
+     * Returns false if the status was already the requested one.
+     */
+    @Transactional(rollbackOn = RefusedException.class)
+    public boolean changeStatus(String institutionId, String status) throws RefusedException {
+        InstitutionRecord institution = em.find(InstitutionRecord.class, institutionId);
+        if (institution == null) {
+            throw new RefusedException(Refusal.NOT_FOUND);
+        }
+        if (status.equals(institution.status())) {
+            return false;
+        }
+        institution.changeStatus(status);
+        return true;
+    }
+
+    /**
+     * Uses a link: empty if the token is unknown or expired, or the institution not ACTIVE.
+     * Single use even under concurrent requests: the row is deleted first, and only the
+     * request that actually deleted it goes on.
+     */
+    @Transactional(rollbackOn = RefusedException.class)
+    public Optional<Activated> activate(String token, byte[] clientHash) throws RefusedException {
+        List<ActivationRecord> found = em.createQuery(
+                        "SELECT a FROM ActivationRecord a WHERE a.tokenHash = :h", ActivationRecord.class)
+                .setParameter("h", OnboardingRules.tokenHash(token))
+                .getResultList();
+        if (found.isEmpty() || !found.getFirst().expiresAt().isAfter(Instant.now())) {
+            return Optional.empty();
+        }
+        ActivationRecord activation = found.getFirst();
+        InstitutionRecord institution = em.find(InstitutionRecord.class, activation.institutionId());
+        if (institution == null || !InstitutionRecord.ACTIVE.equals(institution.status())) {
+            return Optional.empty();
+        }
+        int deleted = em.createQuery("DELETE FROM ActivationRecord a WHERE a.login = :l AND a.tokenHash = :h")
+                .setParameter("l", activation.login())
+                .setParameter("h", OnboardingRules.tokenHash(token))
+                .executeUpdate();
+        if (deleted != 1) {
+            return Optional.empty();                     // used by a concurrent request
+        }
+        if (loginTaken(activation.login())) {
+            throw new RefusedException(Refusal.CONFLICT);
+        }
+        em.persist(new AccountRecord(activation.login(), activation.role(), activation.institutionId(),
+                auth.hasher().hash(clientHash), AccountRecord.ACTIVE));
+        return Optional.of(new Activated(activation.login(), activation.institutionId()));
+    }
+
+    private Activation newActivation(String login, String role, String institutionId, String createdBy)
+            throws RefusedException {
+        if (loginTaken(login)) {
+            throw new RefusedException(Refusal.CONFLICT);
+        }
+        // An expired link for the same name is replaced; a live one is a conflict.
+        List<ActivationRecord> pending = em.createQuery(
+                        "SELECT a FROM ActivationRecord a WHERE lower(a.login) = :l", ActivationRecord.class)
+                .setParameter("l", login.toLowerCase(Locale.ROOT))
+                .getResultList();
+        Instant now = Instant.now();
+        for (ActivationRecord old : pending) {
+            if (old.expiresAt().isAfter(now)) {
+                throw new RefusedException(Refusal.CONFLICT);
+            }
+            em.remove(old);
+        }
+        em.flush();
+        String token = OnboardingRules.newToken();
+        Instant expiresAt = now.plus(OnboardingRules.ACTIVATION_TTL);
+        em.persist(new ActivationRecord(login, role, institutionId, OnboardingRules.tokenHash(token),
+                createdBy, now, expiresAt));
+        return new Activation(login, token, expiresAt);
+    }
+
+    /** "Alice" and "alice" are the same name (look-alike accounts). */
+    private boolean loginTaken(String login) {
+        return !em.createQuery("SELECT a.login FROM AccountRecord a WHERE lower(a.login) = :l", String.class)
+                .setParameter("l", login.toLowerCase(Locale.ROOT))
+                .setMaxResults(1)
+                .getResultList().isEmpty();
+    }
+}
