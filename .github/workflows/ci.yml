@@ -128,6 +128,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/accounts.sql   # task 14: accounts and institutions
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/institution-keys.sql   # task 13: sealed institution keys
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/onboarding.sql   # task 15: activation links
+          psql -v ON_ERROR_STOP=1 -q -f deploy/db/templates.sql  # task 21: diploma templates
           bash deploy/db/import-accounts.sh "$RUNNER_TEMP/users.txt"   # same script as in production
           DB_PASSWORD=$(openssl rand -hex 24)
           echo "::add-mask::$DB_PASSWORD"
@@ -203,6 +204,24 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: ci-${{ github.run_id }}
         run: bash deploy/ci/staff-check.sh
+      - name: Public page of a diploma (task 21, QR code) — minimal data, revocation, rate limit
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        # Before the restart: it uses the whole per-client budget of the registry, then forgotten.
+        run: bash deploy/ci/registry-check.sh
+      - name: Diploma template (task 21) — upload, layout, previews, isolation, no name kept
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        # Before the restart: its refused requests (400) are then forgotten by the intrusion detector.
+        run: SERVER_LOG="$RUNNER_TEMP/wildfly.log" bash deploy/ci/template-check.sh
       - name: Persistance des clés (A3) — diplôme et jeton valides après redémarrage
         env:
           API: https://localhost:8443/api-1.0/api

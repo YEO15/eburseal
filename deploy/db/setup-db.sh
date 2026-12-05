@@ -89,6 +89,10 @@ if [ "$(pg -d "$DB" -c "SELECT to_regclass('public.account_activation') IS NOT N
     pg -d "$DB" -f - < "$REPO/deploy/db/onboarding.sql"
     echo "onboarding.sql applied (task 15)"
 fi
+if [ "$(pg -d "$DB" -c "SELECT to_regclass('public.diploma_template') IS NOT NULL")" != t ]; then
+    pg -d "$DB" -f - < "$REPO/deploy/db/templates.sql"
+    echo "templates.sql applied (task 21: diploma templates)"
+fi
 
 step "3. Least privilege"
 pg -d "$DB" <<SQL

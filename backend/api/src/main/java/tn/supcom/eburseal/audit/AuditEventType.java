@@ -36,5 +36,9 @@ public enum AuditEventType {
      * Privilege elevation (role change of an account). Reserved: roles are changed offline
      * today (AccountTool + users file); the future admin endpoint must write this event.
      */
-    PRIVILEGE_CHANGE
+    PRIVILEGE_CHANGE,
+    /** Task 21: public page of a diploma (QR code). FAILURE: unknown id (possible enumeration). */
+    REGISTRY_LOOKUP,
+    /** Task 21: an institution's diploma template (background or layout) changed. */
+    TEMPLATE_CHANGE
 }
