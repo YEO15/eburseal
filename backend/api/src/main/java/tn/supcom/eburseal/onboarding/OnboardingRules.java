@@ -20,6 +20,9 @@ public final class OnboardingRules {
     /** An activation link is valid 72 hours (the database caps it at 7 days). */
     public static final Duration ACTIVATION_TTL = Duration.ofHours(72);
 
+    /** An expired link stays visible (marked expired) this long, then is deleted. */
+    public static final Duration EXPIRED_KEPT = Duration.ofDays(30);
+
     private static final Pattern INSTITUTION_ID = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])");
     /** Letters of any language, digits, and the punctuation found in real institution names. */
     private static final Pattern NAME = Pattern.compile("[\\p{L}\\p{M}\\p{N}][\\p{L}\\p{M}\\p{N} .,'’&()/-]{0,118}[\\p{L}\\p{M}\\p{N}.)]");
@@ -54,6 +57,11 @@ public final class OnboardingRules {
 
     public static Optional<String> status(String value) {
         return "ACTIVE".equals(value) || "SUSPENDED".equals(value) ? Optional.of(value) : Optional.empty();
+    }
+
+    /** Task 16: an account is never deleted, only disabled (the audit log keeps its name). */
+    public static Optional<String> accountStatus(String value) {
+        return "ACTIVE".equals(value) || "DISABLED".equals(value) ? Optional.of(value) : Optional.empty();
     }
 
     public static boolean wellFormedToken(String token) {

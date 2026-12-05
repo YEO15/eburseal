@@ -59,6 +59,15 @@ class OnboardingRulesTest {
     }
 
     @Test
+    void accountsAreDisabledNeverDeleted() {
+        assertTrue(OnboardingRules.accountStatus("ACTIVE").isPresent());
+        assertTrue(OnboardingRules.accountStatus("DISABLED").isPresent());
+        assertTrue(OnboardingRules.accountStatus("DELETED").isEmpty());
+        assertTrue(OnboardingRules.accountStatus("SUSPENDED").isEmpty());
+        assertTrue(OnboardingRules.accountStatus(null).isEmpty());
+    }
+
+    @Test
     void tokensAreRandomWellFormedAndStoredHashed() {
         String a = OnboardingRules.newToken();
         String b = OnboardingRules.newToken();

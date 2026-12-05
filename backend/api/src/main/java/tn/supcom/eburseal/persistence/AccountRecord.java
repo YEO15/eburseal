@@ -17,6 +17,7 @@ import java.time.Instant;
 public class AccountRecord {
 
     public static final String ACTIVE = "ACTIVE";
+    public static final String DISABLED = "DISABLED";
 
     @Id
     @Column(name = "login", nullable = false, updatable = false, length = 64)
@@ -69,5 +70,10 @@ public class AccountRecord {
 
     public String status() {
         return status;
+    }
+
+    /** Task 16: ACTIVE or DISABLED (checked by the database too). */
+    public void changeStatus(String newStatus) {
+        this.status = newStatus;
     }
 }
