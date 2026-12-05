@@ -14,5 +14,6 @@ public enum RejectionReason {
     PDF_PAGE_COUNT,
     PDF_PAGE_SIZE,
     PDF_ACTIVE_CONTENT,
-    PDF_EMBEDDED_FILES
+    PDF_EMBEDDED_FILES,
+    PDF_IMAGE_TOO_LARGE
 }

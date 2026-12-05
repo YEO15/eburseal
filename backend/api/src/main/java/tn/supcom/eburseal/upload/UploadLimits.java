@@ -21,6 +21,13 @@ public final class UploadLimits {
     /** Resolution at which a PDF page will be rasterized (task 1); its size is checked at this DPI. */
     public static final int RASTER_DPI = 300;
 
+    /**
+     * Pixels of all the images drawn by a PDF page, added up (image XObjects, forms, annotation
+     * appearances, inline images, soft masks). A 141 KB PDF holding a 12 000 x 12 000 image made
+     * the renderer allocate about 1 GB: the page size alone does not bound rendering memory.
+     */
+    public static final long PDF_MAX_IMAGE_PIXELS = 40_000_000L;
+
     /** Memory PDFBox may use to parse one PDF, in bytes. */
     public static final long PDF_PARSE_MEMORY = 64L * 1024 * 1024;
 

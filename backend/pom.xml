@@ -34,7 +34,7 @@
         <parsson.version>1.1.9</parsson.version>
         <!-- Hibernate Envers: annotations only at compile time (WildFly 42 provides it at runtime) -->
         <hibernate.version>7.2.4.Final</hibernate.version>
-        <!-- Task 12 (validation of uploaded PDFs) and task 1 (rasterization): pinned version -->
+        <!-- Task 1: PDF rasterization (SR-INT-02); keep on the latest 3.0.x bug-fix release -->
         <pdfbox.version>3.0.8</pdfbox.version>
     </properties>
 

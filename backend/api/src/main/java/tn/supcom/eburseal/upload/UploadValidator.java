@@ -1,11 +1,14 @@
 package tn.supcom.eburseal.upload;
 
+import java.awt.Color;
+import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.Set;
 import java.util.logging.Logger;
@@ -18,6 +21,9 @@ import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.cos.COSDictionary;
 import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.cos.COSObject;
+import org.apache.pdfbox.cos.COSStream;
+import org.apache.pdfbox.pdfparser.PDFStreamParser;
+import org.apache.pdfbox.contentstream.operator.Operator;
 import org.apache.pdfbox.io.MemoryUsageSetting;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -53,6 +59,8 @@ public final class UploadValidator {
     private static final Set<String> FORBIDDEN_ANNOTATIONS =
             Set.of("FileAttachment", "Sound", "Movie", "Screen", "RichMedia", "3D");
     private static final int MAX_ACTION_CHAIN = 8;
+    /** Decoded size of one content stream: a diploma page is a few hundred KB of drawing commands. */
+    private static final int MAX_CONTENT_BYTES = 8 * 1024 * 1024;
 
     /** Reads at most {@code max} bytes of a request body; more is refused without reading the rest. */
     public static byte[] readBounded(InputStream in, int max) throws RejectedUploadException, IOException {
@@ -112,7 +120,7 @@ public final class UploadValidator {
                 throw reject(RejectionReason.CORRUPTED);
             }
             checkSize(pixels.getWidth(), pixels.getHeight());
-            return new ValidatedUpload.Image(kind, pixels);
+            return new ValidatedUpload.Image(kind, opaque(pixels));
         } catch (IOException | RuntimeException e) {
             // Third-party decoder on hostile input: besides IOException, malformed files are known
             // to raise IllegalArgumentException, IndexOutOfBoundsException or
@@ -122,6 +130,23 @@ public final class UploadValidator {
         } finally {
             reader.dispose();
         }
+    }
+
+    /** Transparent pixels onto white, as on paper; an opaque image is returned as is. */
+    private static BufferedImage opaque(BufferedImage pixels) {
+        if (!pixels.getColorModel().hasAlpha()) {
+            return pixels;
+        }
+        BufferedImage flat = new BufferedImage(pixels.getWidth(), pixels.getHeight(), BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = flat.createGraphics();
+        try {
+            g.setColor(Color.WHITE);
+            g.fillRect(0, 0, flat.getWidth(), flat.getHeight());
+            g.drawImage(pixels, 0, 0, null);
+        } finally {
+            g.dispose();
+        }
+        return flat;
     }
 
     private static void checkSize(long width, long height) throws RejectedUploadException {
@@ -157,7 +182,8 @@ public final class UploadValidator {
             checkCatalog(doc.getDocumentCatalog().getCOSObject());
             PDPage page = doc.getPage(0);
             checkPage(page.getCOSObject());
-            PDRectangle box = page.getMediaBox();
+            checkImages(page.getCOSObject());
+            PDRectangle box = page.getCropBox();      // what is rendered (clipped to the MediaBox)
             float w = box.getWidth();
             float h = box.getHeight();
             if (!(w > 0 && h > 0)) {
@@ -227,6 +253,117 @@ public final class UploadValidator {
             if (deref(annot.getDictionaryObject(COSName.A)) instanceof COSDictionary action) {
                 checkAction(action, 0);
             }
+        }
+    }
+
+    // ---------------------------------------------------------------- images drawn by the page
+
+    /**
+     * Adds up the pixels of every image the page can draw, read from the image DICTIONARIES
+     * (/Width, /Height): nothing is decoded. Followed: the page's resources, form XObjects
+     * (nested), annotation appearances, inline images of every content stream, soft masks.
+     */
+    private static void checkImages(COSDictionary page) throws RejectedUploadException {
+        long[] total = {0};
+        IdentityHashMap<COSBase, Boolean> seen = new IdentityHashMap<>();
+        resources(deref(page.getDictionaryObject(COSName.RESOURCES)), total, seen, 0);
+        content(deref(page.getDictionaryObject(COSName.CONTENTS)), total);
+        if (deref(page.getDictionaryObject(COSName.ANNOTS)) instanceof COSArray annots) {
+            for (int i = 0; i < annots.size(); i++) {
+                if (deref(annots.get(i)) instanceof COSDictionary annot
+                        && deref(annot.getDictionaryObject(COSName.AP)) instanceof COSDictionary ap) {
+                    for (COSName key : ap.keySet()) {
+                        COSBase appearance = deref(ap.getDictionaryObject(key));
+                        if (appearance instanceof COSStream form) {
+                            xobject(form, total, seen, 0);
+                        } else if (appearance instanceof COSDictionary states) {
+                            for (COSName state : states.keySet()) {
+                                if (deref(states.getDictionaryObject(state)) instanceof COSStream form) {
+                                    xobject(form, total, seen, 0);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static void resources(COSBase base, long[] total, IdentityHashMap<COSBase, Boolean> seen, int depth)
+            throws RejectedUploadException {
+        if (!(base instanceof COSDictionary res)
+                || !(deref(res.getDictionaryObject(COSName.XOBJECT)) instanceof COSDictionary xobjects)) {
+            return;
+        }
+        for (COSName name : xobjects.keySet()) {
+            if (deref(xobjects.getDictionaryObject(name)) instanceof COSStream stream) {
+                xobject(stream, total, seen, depth);
+            }
+        }
+    }
+
+    private static void xobject(COSStream stream, long[] total, IdentityHashMap<COSBase, Boolean> seen, int depth)
+            throws RejectedUploadException {
+        if (seen.put(stream, Boolean.TRUE) != null) {
+            return;                                   // drawn several times: decoded once by PDFBox's cache
+        }
+        if (depth > MAX_ACTION_CHAIN) {
+            throw reject(RejectionReason.PDF_IMAGE_TOO_LARGE);   // forms nested absurdly deep
+        }
+        String subtype = stream.getNameAsString(COSName.SUBTYPE);
+        if ("Image".equals(subtype)) {
+            addImage(stream.getInt(COSName.WIDTH), stream.getInt(COSName.HEIGHT), total);
+            if (deref(stream.getDictionaryObject(COSName.SMASK)) instanceof COSStream mask) {
+                addImage(mask.getInt(COSName.WIDTH), mask.getInt(COSName.HEIGHT), total);
+            }
+        } else if ("Form".equals(subtype)) {
+            resources(deref(stream.getDictionaryObject(COSName.RESOURCES)), total, seen, depth + 1);
+            content(stream, total);
+        }
+    }
+
+    /** Inline images (BI ... ID ... EI) of a content stream or of an array of streams. */
+    private static void content(COSBase base, long[] total) throws RejectedUploadException {
+        if (base instanceof COSArray parts) {
+            for (int i = 0; i < parts.size(); i++) {
+                content(deref(parts.get(i)), total);
+            }
+            return;
+        }
+        if (!(base instanceof COSStream stream)) {
+            return;
+        }
+        byte[] decoded;
+        try (InputStream in = stream.createInputStream()) {
+            // Read with a cap: a compressed content stream can also be a decompression bomb.
+            decoded = in.readNBytes(MAX_CONTENT_BYTES + 1);
+        } catch (IOException e) {
+            throw reject(RejectionReason.CORRUPTED);
+        }
+        if (decoded.length > MAX_CONTENT_BYTES) {
+            throw reject(RejectionReason.PDF_IMAGE_TOO_LARGE);
+        }
+        try {
+            for (Object token : new PDFStreamParser(decoded).parse()) {
+                if (token instanceof Operator op && "BI".equals(op.getName()) && op.getImageParameters() != null) {
+                    COSDictionary p = op.getImageParameters();
+                    int w = p.containsKey(COSName.W) ? p.getInt(COSName.W) : p.getInt(COSName.WIDTH);
+                    int h = p.containsKey(COSName.H) ? p.getInt(COSName.H) : p.getInt(COSName.HEIGHT);
+                    addImage(w, h, total);
+                }
+            }
+        } catch (IOException e) {
+            throw reject(RejectionReason.CORRUPTED);
+        }
+    }
+
+    private static void addImage(long width, long height, long[] total) throws RejectedUploadException {
+        if (width <= 0 || height <= 0 || width > UploadLimits.MAX_SIDE * 4L || height > UploadLimits.MAX_SIDE * 4L) {
+            throw reject(RejectionReason.PDF_IMAGE_TOO_LARGE);   // missing, negative or absurd size
+        }
+        total[0] += width * height;
+        if (total[0] > UploadLimits.PDF_MAX_IMAGE_PIXELS) {
+            throw reject(RejectionReason.PDF_IMAGE_TOO_LARGE);
         }
     }
 

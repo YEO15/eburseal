@@ -10,7 +10,8 @@ public sealed interface ValidatedUpload {
 
     /**
      * A PNG or JPEG, already decoded: only the pixels are kept; metadata (EXIF, GPS position,
-     * comments) and any data appended to the file are gone.
+     * comments) and any data appended to the file are gone. Transparency is flattened onto
+     * white (a transparent background would otherwise turn black in the engine's RGB copy).
      */
     record Image(FileKind kind, BufferedImage pixels) implements ValidatedUpload {
         public Image {

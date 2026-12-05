@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
@@ -27,6 +28,13 @@ import org.apache.pdfbox.pdmodel.common.filespecification.PDComplexFileSpecifica
 import org.apache.pdfbox.pdmodel.common.filespecification.PDEmbeddedFile;
 import org.apache.pdfbox.pdmodel.encryption.AccessPermission;
 import org.apache.pdfbox.pdmodel.encryption.StandardProtectionPolicy;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.common.PDStream;
+import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
+import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceDictionary;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAppearanceStream;
+import org.apache.pdfbox.pdmodel.PDResources;
 import org.apache.pdfbox.pdmodel.interactive.action.PDActionGoTo;
 import org.apache.pdfbox.pdmodel.interactive.action.PDActionJavaScript;
 import org.apache.pdfbox.pdmodel.interactive.action.PDActionLaunch;
@@ -285,6 +293,100 @@ class UploadValidatorTest {
         assertEquals(RejectionReason.TRAILING_DATA, rejected(appended, UploadPurpose.VERIFY));
         byte[] fake = "%PDF-1.7\nnot a pdf at all\n%%EOF".getBytes(StandardCharsets.US_ASCII);
         assertEquals(RejectionReason.CORRUPTED, rejected(fake, UploadPurpose.VERIFY));
+    }
+
+    // ------------------------------------------------------------- images drawn by a PDF page
+
+    private static PDImageXObject gray(PDDocument doc, int w, int h) throws IOException {
+        return LosslessFactory.createFromImage(doc, new BufferedImage(w, h, BufferedImage.TYPE_BYTE_GRAY));
+    }
+
+    @Test
+    void refusesAValidPageDrawingAHugeImageBeforeRenderingIt() throws Exception {
+        // 8 000 x 8 000 = 64 million pixels in a file of a few hundred KB: rendering it took ~1 GB.
+        byte[] content = a4((doc, page) -> {
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                cs.drawImage(gray(doc, 8000, 8000), 0, 0, 595, 842);
+            }
+        });
+        long start = System.nanoTime();
+        assertEquals(RejectionReason.PDF_IMAGE_TOO_LARGE, rejected(content, UploadPurpose.ISSUE));
+        assertTrue((System.nanoTime() - start) / 1_000_000 < 2000, "refused without decoding the image");
+    }
+
+    @Test
+    void addsUpImagesAndFollowsFormsAndAnnotationAppearances() throws Exception {
+        // five 3 000 x 3 000 images: 45 million pixels in all
+        byte[] many = a4((doc, page) -> {
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                for (int i = 0; i < 5; i++) {
+                    cs.drawImage(gray(doc, 3000, 3000), 0, 0, 100, 100);
+                }
+            }
+        });
+        assertEquals(RejectionReason.PDF_IMAGE_TOO_LARGE, rejected(many, UploadPurpose.VERIFY));
+        // the huge image hidden inside a form XObject
+        byte[] inForm = a4((doc, page) -> {
+            PDAppearanceStream form = new PDAppearanceStream(doc);   // a form XObject
+            form.setBBox(PDRectangle.A4);
+            form.setResources(new PDResources());
+            try (PDPageContentStream cs = new PDPageContentStream(doc, form)) {
+                cs.drawImage(gray(doc, 8000, 8000), 0, 0, 595, 842);
+            }
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                cs.drawForm(form);
+            }
+        });
+        assertEquals(RejectionReason.PDF_IMAGE_TOO_LARGE, rejected(inForm, UploadPurpose.VERIFY));
+        // ... or inside the appearance of an annotation (also rendered)
+        byte[] inAnnotation = a4((doc, page) -> {
+            PDAppearanceStream appearance = new PDAppearanceStream(doc);
+            appearance.setBBox(new PDRectangle(100, 100));
+            appearance.setResources(new PDResources());
+            try (PDPageContentStream cs = new PDPageContentStream(doc, appearance)) {
+                cs.drawImage(gray(doc, 8000, 8000), 0, 0, 100, 100);
+            }
+            PDAnnotationLink annot = new PDAnnotationLink();
+            annot.setRectangle(new PDRectangle(10, 10, 100, 100));
+            PDAppearanceDictionary ap = new PDAppearanceDictionary();
+            ap.setNormalAppearance(appearance);
+            annot.setAppearance(ap);
+            page.getAnnotations().add(annot);
+        });
+        assertEquals(RejectionReason.PDF_IMAGE_TOO_LARGE, rejected(inAnnotation, UploadPurpose.VERIFY));
+    }
+
+    @Test
+    void refusesAHugeInlineImage() throws Exception {
+        byte[] content = a4((doc, page) -> {
+            String ops = "q 100 0 0 100 0 0 cm\nBI /W 20000 /H 20000 /BPC 1 /CS /G ID \u0000\u0000 EI\nQ\n";
+            page.setContents(new PDStream(doc, new ByteArrayInputStream(ops.getBytes(StandardCharsets.ISO_8859_1))));
+        });
+        assertEquals(RejectionReason.PDF_IMAGE_TOO_LARGE, rejected(content, UploadPurpose.VERIFY));
+    }
+
+    @Test
+    void acceptsAnOrdinaryPhotoOnTheDiplomaAndMeasuresTheVisiblePage() throws Exception {
+        byte[] photo = a4((doc, page) -> {
+            try (PDPageContentStream cs = new PDPageContentStream(doc, page)) {
+                cs.drawImage(gray(doc, 600, 800), 40, 600, 120, 160);
+            }
+        });
+        assertInstanceOf(ValidatedUpload.Pdf.class, validator.validate(photo, UploadPurpose.ISSUE));
+        // A huge MediaBox but an A4 CropBox: only the A4 part is rendered, so it is accepted.
+        byte[] cropped = pdf(new PDRectangle(14_400, 14_400), (doc, page) -> page.setCropBox(PDRectangle.A4));
+        var pdf = assertInstanceOf(ValidatedUpload.Pdf.class, validator.validate(cropped, UploadPurpose.VERIFY));
+        assertEquals(PDRectangle.A4.getWidth(), pdf.widthPt(), 0.01);
+    }
+
+    @Test
+    void flattensTransparencyOntoWhite() throws Exception {
+        BufferedImage transparent = new BufferedImage(400, 400, BufferedImage.TYPE_INT_ARGB);   // all 0x00000000
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImageIO.write(transparent, "png", out);
+        var image = assertInstanceOf(ValidatedUpload.Image.class, validator.validate(out.toByteArray(), UploadPurpose.ISSUE));
+        assertEquals(0xFFFFFF, image.pixels().getRGB(10, 10) & 0xFFFFFF);
+        assertEquals(false, image.pixels().getColorModel().hasAlpha());
     }
 
     // ------------------------------------------------------------- request body
