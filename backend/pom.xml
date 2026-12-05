@@ -34,6 +34,8 @@
         <parsson.version>1.1.9</parsson.version>
         <!-- Hibernate Envers: annotations only at compile time (WildFly 42 provides it at runtime) -->
         <hibernate.version>7.2.4.Final</hibernate.version>
+        <!-- Task 1: PDF rasterization (SR-INT-02); keep on the latest 3.0.x bug-fix release -->
+        <pdfbox.version>3.0.8</pdfbox.version>
     </properties>
 
     <!-- Versions déclarées une seule fois ; chaque module choisit ce qu'il utilise -->
@@ -69,6 +71,11 @@
                 <artifactId>parsson</artifactId>
                 <version>${parsson.version}</version>
                 <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.pdfbox</groupId>
+                <artifactId>pdfbox</artifactId>
+                <version>${pdfbox.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.hibernate.orm</groupId>
