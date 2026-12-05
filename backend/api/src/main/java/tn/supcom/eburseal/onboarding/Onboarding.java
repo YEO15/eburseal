@@ -95,13 +95,7 @@ public class Onboarding {
     /** A new administrator for an existing, ACTIVE institution (the first one lost, or a second one). */
     @Transactional(rollbackOn = RefusedException.class)
     public Activation inviteAdmin(String institutionId, String login, String createdBy) throws RefusedException {
-        InstitutionRecord institution = em.find(InstitutionRecord.class, institutionId);
-        if (institution == null) {
-            throw new RefusedException(Refusal.NOT_FOUND);
-        }
-        if (!InstitutionRecord.ACTIVE.equals(institution.status())) {
-            throw new RefusedException(Refusal.NOT_ACTIVE);
-        }
+        requireActive(institutionId);
         return newActivation(login, Roles.INSTITUTION_ADMIN, institutionId, createdBy);
     }
 
@@ -155,6 +149,88 @@ public class Onboarding {
         em.persist(new AccountRecord(activation.login(), activation.role(), activation.institutionId(),
                 auth.hasher().hash(clientHash), AccountRecord.ACTIVE));
         return Optional.of(new Activated(activation.login(), activation.institutionId()));
+    }
+
+    /** Task 16: a member of an institution's staff, as its administrator sees it (no hash). */
+    public record StaffMember(String login, String role, String status) {
+    }
+
+    /** Task 16: a link handed out and not used yet. */
+    public record PendingInvitation(String login, String role, Instant expiresAt) {
+    }
+
+    public record Staff(List<StaffMember> accounts, List<PendingInvitation> invitations) {
+    }
+
+    /** Task 16: the accounts and pending links of ONE institution, the caller's own. */
+    public Staff staff(String institutionId) {
+        List<StaffMember> accounts = em.createQuery(
+                        "SELECT a FROM AccountRecord a WHERE a.institutionId = :i ORDER BY a.login", AccountRecord.class)
+                .setParameter("i", institutionId)
+                .setMaxResults(1000)
+                .getResultList().stream()
+                .map(a -> new StaffMember(a.login(), a.role(), a.status()))
+                .toList();
+        Instant now = Instant.now();
+        List<PendingInvitation> invitations = em.createQuery(
+                        "SELECT a FROM ActivationRecord a WHERE a.institutionId = :i ORDER BY a.login", ActivationRecord.class)
+                .setParameter("i", institutionId)
+                .setMaxResults(1000)
+                .getResultList().stream()
+                .filter(a -> a.expiresAt().isAfter(now))
+                .map(a -> new PendingInvitation(a.login(), a.role(), a.expiresAt()))
+                .toList();
+        return new Staff(accounts, invitations);
+    }
+
+    /** Task 16: an institution's administrator invites an issuer of HIS institution. */
+    @Transactional(rollbackOn = RefusedException.class)
+    public Activation inviteIssuer(String institutionId, String login, String createdBy) throws RefusedException {
+        requireActive(institutionId);
+        return newActivation(login, Roles.ISSUER, institutionId, createdBy);
+    }
+
+    /**
+     * Task 16: disables or re-enables an ISSUER of the given institution. Unknown login, an
+     * account of another institution or an administrator: the same NOT_FOUND (no oracle, and an
+     * administrator cannot lock himself or a colleague out). Returns false if already so.
+     */
+    @Transactional(rollbackOn = RefusedException.class)
+    public boolean changeIssuerStatus(String institutionId, String login, String status) throws RefusedException {
+        requireActive(institutionId);
+        AccountRecord account = em.find(AccountRecord.class, login);
+        if (account == null || !institutionId.equals(account.institutionId()) || !Roles.ISSUER.equals(account.role())) {
+            throw new RefusedException(Refusal.NOT_FOUND);
+        }
+        if (status.equals(account.status())) {
+            return false;
+        }
+        account.changeStatus(status);
+        return true;
+    }
+
+    /** Task 16: withdraws a link not used yet (sent to the wrong person, for instance). */
+    @Transactional(rollbackOn = RefusedException.class)
+    public void cancelIssuerInvitation(String institutionId, String login) throws RefusedException {
+        int deleted = em.createQuery("DELETE FROM ActivationRecord a WHERE a.login = :l"
+                        + " AND a.institutionId = :i AND a.role = :r")
+                .setParameter("l", login)
+                .setParameter("i", institutionId)
+                .setParameter("r", Roles.ISSUER)
+                .executeUpdate();
+        if (deleted != 1) {
+            throw new RefusedException(Refusal.NOT_FOUND);
+        }
+    }
+
+    private void requireActive(String institutionId) throws RefusedException {
+        InstitutionRecord institution = em.find(InstitutionRecord.class, institutionId);
+        if (institution == null) {
+            throw new RefusedException(Refusal.NOT_FOUND);
+        }
+        if (!InstitutionRecord.ACTIVE.equals(institution.status())) {
+            throw new RefusedException(Refusal.NOT_ACTIVE);
+        }
     }
 
     private Activation newActivation(String login, String role, String institutionId, String createdBy)

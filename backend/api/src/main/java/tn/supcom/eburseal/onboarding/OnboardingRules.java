@@ -56,6 +56,11 @@ public final class OnboardingRules {
         return "ACTIVE".equals(value) || "SUSPENDED".equals(value) ? Optional.of(value) : Optional.empty();
     }
 
+    /** Task 16: an account is never deleted, only disabled (the audit log keeps its name). */
+    public static Optional<String> accountStatus(String value) {
+        return "ACTIVE".equals(value) || "DISABLED".equals(value) ? Optional.of(value) : Optional.empty();
+    }
+
     public static boolean wellFormedToken(String token) {
         return token != null && TOKEN.matcher(token).matches();
     }

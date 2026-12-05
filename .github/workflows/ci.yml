@@ -195,6 +195,14 @@ jobs:
           PGPASSWORD: ci-${{ github.run_id }}
         # Also before the restart: 1 refused login and 2 rejected links, then forgotten.
         run: bash deploy/ci/onboarding-check.sh
+      - name: Issuer accounts (task 16) — own institution only, immediate revocation
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        run: bash deploy/ci/staff-check.sh
       - name: Persistance des clés (A3) — diplôme et jeton valides après redémarrage
         env:
           API: https://localhost:8443/api-1.0/api
