@@ -1,4 +1,4 @@
-# Contrat des routes du moteur (lot B) — v3 du 05/12/2026
+# Contrat des routes du moteur (lot B) — v4 du 05/12/2026
 
 Validé par OUATTARA (front, lot A) et YEO (moteur et routes, lot B). Toute modification passe par une PR relue par l'autre.
 
@@ -11,16 +11,20 @@ Validé par OUATTARA (front, lot A) et YEO (moteur et routes, lot B). Toute modi
   (normalisation : Unicode NFKC, suppression des espaces, majuscules ; les tirets et autres
   caractères sont conservés, car les retirer rendrait identiques deux matricules différents,
   par exemple AB-12 et A-B12).
+- Le **nom** du titulaire n'est **jamais stocké, journalisé ni signé** : il est seulement imprimé sur la page.
 - Empreinte (`Copy-Id`) : 64 bits aléatoires, 16 caractères hexadécimaux (SR-DIM-06).
-- Le diplôme scellé est un PDF reconstruit d'une page, image JPEG qualité 95 (≈ 2,5–3 Mo), avec fond de sécurité clair identique pour tous les établissements et QR code posé **avant** le scellement.
+- Le diplôme scellé est un PDF reconstruit d'une page, image JPEG qualité 95 (≈ 2,5–3 Mo) : modèle de l'établissement (tâche 21) + fond de sécurité clair identique pour tous + QR code posé **avant** le scellement.
 
 ## 1. Émettre — `POST /api/diplomas` (ISSUER ; établissement = celui du jeton)
-Requête `multipart/form-data` :
-- `metadata` (`application/json`) : `{"holderId":"ETU-2026-0001","title":"Licence","year":2026}`
-- `file` : PDF d'une page ou PNG, ≤ 10 Mo (validation, tâche 12)
+Requête `application/json` (plus de fichier par diplôme : la plateforme remplit le **modèle** de l'établissement, tâche 21) :
+```json
+{"name":"Awa Koné","title":"Licence en Informatique","mention":"Très bien","issuedOn":"2026-07-15","holderId":"ETU-2026-0001"}
+```
+`mention` et `holderId` facultatifs.
+Le serveur : compose la page (modèle + fond de sécurité), pose le QR code, scelle (sceau, filigrane, empreinte), renvoie le PDF.
 
 Réponse `201`, `application/pdf` (le diplôme scellé), en-têtes `Location: /api/diplomas/{diplomaId}`, `Diploma-Id`, `Copy-Id`.
-Erreurs : `400`, `403`, `503`.
+Erreurs : `400` (champ refusé), `403`, `409` (l'établissement n'a pas encore de modèle), `503`.
 
 ## 2. Nouvelle copie — `POST /api/diplomas/{id}/copies` (ISSUER du même établissement, sans corps)
 Réponse `201`, `application/pdf` : même diplôme, **nouvelle empreinte** ; en-têtes `Copy-Id`, `Location`.
@@ -54,7 +58,7 @@ Requête `multipart/form-data`, `file` : JPEG, PNG ou PDF, ≤ 10 Mo.
 `diploma` : seulement si `AUTHENTIC` ou `REVOKED` ; `revokedAt` : seulement si `REVOKED`.
 Jamais : le destinataire de la copie (SR-DIM-08), un score ni un détail de corrélation (SR-DIM-09).
 
-## 7. Fiche publique du QR — `GET /api/registry/{id}` (public, lot A)
+## 7. Fiche publique du QR — `GET /api/registry/{id}` (public, lot A, #73)
 `200 {"institution":"SUP'COM","title":"Licence","year":2026,"state":"VALID|REVOKED"}` ; `404` sinon.
 Jamais le `holderRef` ; limitée en débit. Le QR mène à `https://www.eburseal.me/d/{id}` : il **guide** seulement, le verdict reste celui de la photo (un QR se recopie).
 
