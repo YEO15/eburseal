@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>SHA3-224 check</title></head>
+<body>
+<!-- CI only (never deployed): checks frontend/sha3.js against SHA3-224 values computed by
+     Python's hashlib (same as Java's MessageDigest), including the FIPS 202 examples.
+     Run by .github/workflows/ci.yml in headless Chrome; prints PASS or FAIL in #result. -->
+<pre id="result">RUNNING</pre>
+<script type="module">
+import { sha3_224Hex } from "/frontend/sha3.js";
+const VECTORS = [
+    ["", "6b4e03423667dbb73b6e15454f0eb1abd4597f9a1b078e3f5b5a6bc7", "empty"],
+    ["abc", "e642824c3f8cf24ad09234ee7d3c766fc9a3a5168d0c94ad73b46fdf", "NIST abc"],
+    ["abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", "8a24108b154ada21c9fd5574494479ba5c7e7ab76ef264ead0fcce33", "NIST 448 bits"],
+    ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "73b1b22b54f515f626a6abdde6af25cd4801dc6e9dc7fa3f77e1c122", "rate - 1"],
+    ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "f9019111996dcf160e284e320fd6d8825cabcd41a5ffdc4c5e9d64b6", "rate"],
+    ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "7f0521c84aeacc8a46aba17171acbdd22522509a71c663257fbdee0e", "rate + 1"],
+    ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "da3443b7def69a88f105249a0f6cff48e4b94fd4871c9c458405829c", "2 blocks"],
+    ["Mot de passe tr\u00e8s long \u00e9\u00e0\u00fc \ud83d\udd10 \u4e2d\u6587", "580ffa38bc199b7d980c8e2d8ca18b16c3a915073820932496cec130", "UTF-8 multi-byte"]
+];
+const failures = VECTORS.filter(([text, expected]) => sha3_224Hex(text) !== expected).map((v) => v[2]);
+document.getElementById("result").textContent =
+    failures.length === 0 ? "PASS " + VECTORS.length + " vectors" : "FAIL " + failures.join(", ");
+</script>
+</body>
+</html>

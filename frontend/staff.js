@@ -4,7 +4,8 @@
  * reload or a new tab asks to log in again (no storage of the token, see api.js).
  * The views only hide what a role cannot use: every call is authorized by the server.
  */
-import { api, currentUser, endSession, onSessionChange, say } from "./api.js";
+import { api, currentUser, endSession, onSessionChange, say, startSession } from "./api.js";
+import { sha3_224Hex } from "./sha3.js";
 
 /** Views and the roles allowed to see them; the first allowed view is the role's home. */
 const VIEWS = {
@@ -51,6 +52,9 @@ function route() {
             link.removeAttribute("aria-current");
         }
     }
+    if (user === null) {
+        loginId.focus();
+    }
     if (user !== null && view === "login") {
         say(notice, "Aucun espace n'est disponible pour ce compte.", "error");
     }
@@ -89,6 +93,50 @@ onSessionChange((user, reason) => {
 
 logout.addEventListener("click", () => endSession("logout"));
 window.addEventListener("hashchange", route);
+
+// --- Login (task 18) -------------------------------------------------------------------------
+const LOGIN = /^[A-Za-z0-9._@-]{1,64}$/;          // same rule as the server
+const loginForm = document.getElementById("login-form");
+const loginId = document.getElementById("login-id");
+const loginPassword = document.getElementById("login-password");
+const loginSubmit = document.getElementById("login-submit");
+const loginMessage = document.getElementById("login-message");
+
+loginForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const login = loginId.value.trim();
+    const password = loginPassword.value;
+    loginPassword.value = "";                       // the clear password is not kept in the page
+    if (!LOGIN.test(login) || password === "") {
+        say(loginMessage, "Saisissez un identifiant valide et un mot de passe.", "error");
+        return;
+    }
+    loginSubmit.disabled = true;
+    say(loginMessage, "Connexion…", "info");
+    const answer = await api("/auth/login", {
+        method: "POST",
+        json: { login, password: sha3_224Hex(password) },
+        auth: false
+    });
+    if (answer.ok && answer.data && typeof answer.data.access_token === "string") {
+        try {
+            startSession(answer.data.access_token, answer.data.expires_in);
+            say(loginMessage, "");
+            loginId.value = "";
+        } catch {
+            say(loginMessage, "Réponse du serveur inattendue : réessayez.", "error");
+        }
+    } else if (answer.status === 401) {
+        // Same message for an unknown account and a wrong password (no account enumeration).
+        say(loginMessage, "Identifiant ou mot de passe incorrect.", "error");
+    } else if (answer.status === 429) {
+        const minutes = Math.max(1, Math.ceil(answer.retryAfter / 60));
+        say(loginMessage, "Trop de tentatives : réessayez dans " + minutes + " min.", "error");
+    } else {
+        say(loginMessage, answer.message, "error");
+    }
+    loginSubmit.disabled = false;
+});
 
 // --- Auditor view: integrity of the audit log (example of an authenticated call) -------------
 const auditButton = document.getElementById("audit-check");
