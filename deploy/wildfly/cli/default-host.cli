@@ -59,6 +59,14 @@ end-if
 if (outcome != success) of /subsystem=undertow/configuration=filter/error-page=spa-default-router:read-resource
     /subsystem=undertow/configuration=filter/error-page=spa-default-router:add(code="404",path=$spaPath)
 end-if
+# EBURSEAL (tâche 22) : page ouverte par le QR code du diplôme, https://www.<domaine>/d/{identifiant}.
+# Le routeur SPA ci-dessus servirait index.html avec le code 404 (page « introuvable » pour les moteurs
+# de recherche et certains lecteurs de QR) ; ici l'adresse est réécrite en interne vers /index.html,
+# servie avec 200. Seules les adresses /d/ suivies de chiffres hexadécimaux et de tirets sont concernées ;
+# la page vérifie ensuite le format exact de l'identifiant avant tout appel à l'API.
+if (outcome != success) of /subsystem=undertow/configuration=filter/expression-filter=qr-landing:read-resource
+    /subsystem=undertow/configuration=filter/expression-filter=qr-landing:add(expression="regex(pattern='^/d/[0-9a-fA-F-]+/?$', value=%R, full-match=true) -> rewrite('/index.html')")
+end-if
 # Cache-Control : pas de stockage dans un cache partagé, revalidation à chaque visite.
 if (outcome != success) of /subsystem=undertow/configuration=filter/response-header=cache-control:read-resource
     /subsystem=undertow/configuration=filter/response-header=cache-control:add(header-name=Cache-Control,header-value="private,no-cache")
@@ -124,6 +132,9 @@ if (outcome != success) of /subsystem=undertow/server=default-server/host=defaul
 end-if
 if (outcome != success) of /subsystem=undertow/server=default-server/host=default-host/filter-ref=spa-default-router:read-resource
     /subsystem=undertow/server=default-server/host=default-host/filter-ref=spa-default-router:add(predicate="true")
+end-if
+if (outcome != success) of /subsystem=undertow/server=default-server/host=default-host/filter-ref=qr-landing:read-resource
+    /subsystem=undertow/server=default-server/host=default-host/filter-ref=qr-landing:add(predicate="true")
 end-if
 if (outcome != success) of /subsystem=undertow/server=default-server/host=default-host/filter-ref=cache-control:read-resource
     /subsystem=undertow/server=default-server/host=default-host/filter-ref=cache-control:add(predicate="true")
