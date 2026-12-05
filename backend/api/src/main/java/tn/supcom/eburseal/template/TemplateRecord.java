@@ -22,6 +22,9 @@ public class TemplateRecord {
     @Column(name = "background", nullable = false)
     private byte[] background;
 
+    @Column(name = "background_sha256", nullable = false)
+    private byte[] backgroundSha256;
+
     @Column(name = "width", nullable = false)
     private int width;
 
@@ -40,15 +43,16 @@ public class TemplateRecord {
     protected TemplateRecord() {
     }
 
-    TemplateRecord(String institutionId, byte[] background, int width, int height, String layout,
+    TemplateRecord(String institutionId, byte[] background, byte[] sha256, int width, int height, String layout,
                    String updatedBy, Instant updatedAt) {
         this.institutionId = institutionId;
-        replaceBackground(background, width, height, updatedBy, updatedAt);
+        replaceBackground(background, sha256, width, height, updatedBy, updatedAt);
         this.layout = layout;
     }
 
-    void replaceBackground(byte[] png, int newWidth, int newHeight, String by, Instant at) {
+    void replaceBackground(byte[] png, byte[] sha256, int newWidth, int newHeight, String by, Instant at) {
         this.background = png.clone();
+        this.backgroundSha256 = sha256.clone();
         this.width = newWidth;
         this.height = newHeight;
         this.updatedBy = by;
@@ -67,6 +71,10 @@ public class TemplateRecord {
 
     byte[] background() {
         return background.clone();
+    }
+
+    byte[] backgroundSha256() {
+        return backgroundSha256.clone();
     }
 
     public int width() {

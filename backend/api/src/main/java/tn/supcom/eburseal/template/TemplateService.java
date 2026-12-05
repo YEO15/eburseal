@@ -4,18 +4,24 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.transaction.Transactional;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.Optional;
 import javax.imageio.ImageIO;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.rendering.ImageType;
 import org.apache.pdfbox.rendering.PDFRenderer;
+import tn.supcom.eburseal.audit.AuditEventType;
+import tn.supcom.eburseal.audit.AuditLog;
+import tn.supcom.eburseal.audit.AuditOutcome;
 import tn.supcom.eburseal.persistence.InstitutionRecord;
 import tn.supcom.eburseal.upload.UploadLimits;
 import tn.supcom.eburseal.upload.UploadValidator;
@@ -24,6 +30,15 @@ import tn.supcom.eburseal.upload.ValidatedUpload;
 /**
  * Task 21: the diploma template of each institution, and the pages filled in from it.
  * The institution always comes from the caller's verified token (resources), never from a request.
+ *
+ * <p>Two kinds of work, kept apart:
+ * <ul>
+ *   <li>image work (drawing a PDF, filling in a page): static, pure, run by the caller INSIDE
+ *       {@code BoundedImaging} (task 27), never in a transaction;</li>
+ *   <li>database work: short transactions. Each change writes, in the SAME transaction, its
+ *       history line (template_version, append-only) and its audit entry: if the audit log cannot
+ *       record it, the change is rolled back (fail-closed).</li>
+ * </ul>
  */
 @ApplicationScoped
 public class TemplateService {
@@ -32,49 +47,100 @@ public class TemplateService {
     EntityManager em;
 
     @Inject
-    DiplomaComposer composer;
+    AuditLog audit;
 
-    /** The template of an institution, if it has one. */
+    /** A background ready to store: lossless RGB PNG, its fingerprint and size. */
+    public record Prepared(byte[] png, byte[] sha256, int width, int height) {
+    }
+
+    /** What is needed to fill in pages: the stored background and its layout. */
+    public record Loaded(byte[] background, TemplateLayout layout) {
+    }
+
     public Optional<TemplateRecord> find(String institutionId) {
         return Optional.ofNullable(em.find(TemplateRecord.class, institutionId));
     }
 
-    /**
-     * Replaces the background (a validated upload, task 12). A PDF is rasterized at 300 dpi;
-     * every background is stored as a lossless RGB PNG. The layout is kept, or set to the
-     * standard one for a first template.
-     */
-    @Transactional
-    public TemplateRecord replaceBackground(String institutionId, ValidatedUpload upload, String by) {
-        if (em.find(InstitutionRecord.class, institutionId) == null) {
-            throw new IllegalArgumentException("unknown institution");
-        }
+    /** The background and layout of an institution, to compose pages outside the transaction. */
+    public Optional<Loaded> load(String institutionId) {
+        return find(institutionId).map(t -> new Loaded(t.background(), layoutOf(t)));
+    }
+
+    // ------------------------------------------------------------------ image work (BoundedImaging)
+
+    /** A validated upload (task 12) made into a stored background. A PDF is drawn at 300 dpi. */
+    public static Prepared prepare(ValidatedUpload upload) {
         BufferedImage page = switch (upload) {
             case ValidatedUpload.Image image -> rgb(image.pixels());
             case ValidatedUpload.Pdf pdf -> rasterize(pdf);
         };
         byte[] png = png(page);
+        return new Prepared(png, sha256(png), page.getWidth(), page.getHeight());
+    }
+
+    /** Small JPEG of the template filled in with {@code text} (on the reduced page: fast, same look). */
+    public static byte[] preview(DiplomaComposer composer, Loaded template, Optional<TemplateLayout> layout,
+                                 DiplomaText text) {
+        return DiplomaComposer.preview(composer.compose(
+                DiplomaComposer.reduced(DiplomaComposer.readBackground(template.background())),
+                layout.orElse(template.layout()), text));
+    }
+
+    /** Small JPEG of the empty template, for the editor. */
+    public static byte[] backgroundPreview(Loaded template) {
+        return DiplomaComposer.preview(DiplomaComposer.readBackground(template.background()));
+    }
+
+    /**
+     * The full page of one diploma, for the issuance route (task 9): call it inside the same
+     * {@code BoundedImaging} job as the QR code and the sealing, never on its own thread.
+     */
+    public static BufferedImage page(DiplomaComposer composer, Loaded template, DiplomaText text) {
+        return composer.compose(DiplomaComposer.readBackground(template.background()), template.layout(), text);
+    }
+
+    // ------------------------------------------------------------------ database work
+
+    /** Stores a prepared background; the layout is kept, or set to the standard one the first time. */
+    @Transactional
+    public TemplateRecord replaceBackground(String institutionId, Prepared background, String by,
+                                            HttpServletRequest http) {
+        if (em.find(InstitutionRecord.class, institutionId) == null) {
+            throw new IllegalArgumentException("unknown institution");
+        }
         Instant now = Instant.now();
         TemplateRecord record = em.find(TemplateRecord.class, institutionId);
         if (record == null) {
-            record = new TemplateRecord(institutionId, png, page.getWidth(), page.getHeight(),
-                    TemplateLayout.standard().toJson().toString(), by, now);
+            record = new TemplateRecord(institutionId, background.png(), background.sha256(), background.width(),
+                    background.height(), TemplateLayout.standard().toJson().toString(), by, now);
             em.persist(record);
         } else {
-            record.replaceBackground(png, page.getWidth(), page.getHeight(), by, now);
+            record.replaceBackground(background.png(), background.sha256(), background.width(), background.height(),
+                    by, now);
         }
+        recordChange(record, "BACKGROUND", by, now, http);
         return record;
     }
 
     /** Replaces the layout; empty if the institution has no template yet. */
     @Transactional
-    public Optional<TemplateRecord> replaceLayout(String institutionId, TemplateLayout layout, String by) {
+    public Optional<TemplateRecord> replaceLayout(String institutionId, TemplateLayout layout, String by,
+                                                  HttpServletRequest http) {
         TemplateRecord record = em.find(TemplateRecord.class, institutionId);
         if (record == null) {
             return Optional.empty();
         }
-        record.replaceLayout(layout.toJson().toString(), by, Instant.now());
+        Instant now = Instant.now();
+        record.replaceLayout(layout.toJson().toString(), by, now);
+        recordChange(record, "LAYOUT", by, now, http);
         return Optional.of(record);
+    }
+
+    /** History line, then audit entry, both before the commit: an audit failure rolls the change back. */
+    private void recordChange(TemplateRecord record, String change, String by, Instant at, HttpServletRequest http) {
+        em.persist(new TemplateVersion(record, change, by, at));
+        em.flush();                                   // a refused row fails here, before anything is audited
+        audit.record(AuditEventType.TEMPLATE_CHANGE, AuditOutcome.SUCCESS, by, "inst:" + record.institutionId(), http);
     }
 
     /** The saved layout (always valid: written by us, read strictly again). */
@@ -83,23 +149,7 @@ public class TemplateService {
                 .orElseThrow(() -> new IllegalStateException("stored layout unreadable"));
     }
 
-    /** The full page of one diploma, for the issuance route (task 9). */
-    public Optional<BufferedImage> compose(String institutionId, DiplomaText text) {
-        return find(institutionId).map(t -> composer.compose(DiplomaComposer.readBackground(t.background()),
-                layoutOf(t), text));
-    }
-
-    /** Small JPEG of the template filled in with {@code text}, with any layout (editor) or the saved one. */
-    public Optional<byte[]> preview(String institutionId, Optional<TemplateLayout> layout, DiplomaText text) {
-        return find(institutionId).map(t -> DiplomaComposer.preview(composer.compose(
-                DiplomaComposer.reduced(DiplomaComposer.readBackground(t.background())),
-                layout.orElseGet(() -> layoutOf(t)), text)));
-    }
-
-    /** Small JPEG of the empty template, for the editor. */
-    public Optional<byte[]> backgroundPreview(String institutionId) {
-        return find(institutionId).map(t -> DiplomaComposer.preview(DiplomaComposer.readBackground(t.background())));
-    }
+    // ------------------------------------------------------------------ helpers
 
     private static BufferedImage rasterize(ValidatedUpload.Pdf pdf) {
         try (PDDocument document = UploadValidator.openPdf(pdf.content())) {
@@ -135,5 +185,13 @@ public class TemplateService {
             throw new UncheckedIOException(e);
         }
         return out.toByteArray();
+    }
+
+    static byte[] sha256(byte[] data) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(data);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
     }
 }

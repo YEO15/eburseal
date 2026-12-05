@@ -80,6 +80,18 @@ echo "== Isolation and privacy"
 expect "another institution reads its own (empty) template" 200 "$(call GET /institution/template "$OTHER")"
 [ "$(jq -r .configured "$TMP/out")" = false ] && pass "it never sees supcom's" || fail "template of another institution visible"
 expect "another institution asks a preview" 409 "$(json POST /institution/template/preview "$OTHER" "{\"text\":$TEXT}")"
+n=$("${PSQL[@]}" -c "SELECT count(*) FROM template_version WHERE institution_id = 'supcom' AND changed_by = 'ci-template' AND changed_at > now() - interval '5 minutes'")
+[ "$n" -ge 3 ] && pass "every version kept in the history ($n)" || fail "history incomplete ($n)"
+v=$("${PSQL[@]}" -c "SELECT encode(background_sha256, 'hex') FROM diploma_template WHERE institution_id = 'supcom'")
+[ "$("${PSQL[@]}" -c "SELECT encode(background_sha256, 'hex') FROM template_version WHERE institution_id = 'supcom' ORDER BY id DESC LIMIT 1")" = "$v" ] \
+    && pass "history names the exact background in use (SHA-256)" || fail "history and template disagree"
+for statement in "UPDATE template_version SET layout = '{}'" "DELETE FROM template_version"; do
+    if "${PSQL[@]}" -c "SET ROLE eburseal_app; $statement" >/dev/null 2>&1 || "${PSQL[@]}" -c "$statement" >/dev/null 2>&1; then
+        fail "history changed: $statement"
+    else
+        pass "history is append-only, even for the owner: ${statement%% *} refused"
+    fi
+done
 n=$("${PSQL[@]}" -c "SELECT count(*) FROM audit_event WHERE event_type = 'TEMPLATE_CHANGE' AND actor = 'ci-template'")
 [ "$n" -ge 3 ] && pass "every change audited ($n)" || fail "changes not audited ($n)"
 n=$("${PSQL[@]}" -c "SELECT count(*) FROM audit_event WHERE target ILIKE '%ciercheck%' OR actor ILIKE '%ciercheck%'")

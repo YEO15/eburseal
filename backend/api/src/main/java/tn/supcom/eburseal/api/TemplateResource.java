@@ -23,13 +23,13 @@ import java.time.format.DateTimeParseException;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import tn.supcom.eburseal.audit.AuditEventType;
 import tn.supcom.eburseal.audit.AuditLog;
-import tn.supcom.eburseal.audit.AuditOutcome;
 import tn.supcom.eburseal.iam.AccessClaims;
+import tn.supcom.eburseal.imaging.BoundedImaging;
 import tn.supcom.eburseal.security.AuthorizationFailureMapper;
 import tn.supcom.eburseal.security.BearerAuthenticationMechanism;
 import tn.supcom.eburseal.security.Roles;
+import tn.supcom.eburseal.template.DiplomaComposer;
 import tn.supcom.eburseal.template.DiplomaText;
 import tn.supcom.eburseal.template.StrictJson;
 import tn.supcom.eburseal.template.TemplateLayout;
@@ -61,10 +61,14 @@ public class TemplateResource {
     @Inject
     TemplateService templates;
 
-    private final UploadValidator validator = new UploadValidator();
+    /** Task 27: every image step (drawing a PDF, filling in a page) is bounded in number and time. */
+    @Inject
+    BoundedImaging imaging;
 
     @Inject
-    AuditLog audit;
+    DiplomaComposer composer;
+
+    private final UploadValidator validator = new UploadValidator();
 
     @Context
     HttpServletRequest http;
@@ -97,9 +101,12 @@ public class TemplateResource {
         if (institution.isEmpty()) {
             return problem(Response.Status.FORBIDDEN);
         }
-        return templates.backgroundPreview(institution.get())
-                .map(jpeg -> Response.ok(jpeg, "image/jpeg").cacheControl(noStore()).build())
-                .orElseGet(() -> problem(Response.Status.NOT_FOUND));
+        Optional<TemplateService.Loaded> template = templates.load(institution.get());
+        if (template.isEmpty()) {
+            return problem(Response.Status.NOT_FOUND);
+        }
+        byte[] jpeg = imaging.run(() -> TemplateService.backgroundPreview(template.get()));
+        return Response.ok(jpeg, "image/jpeg").cacheControl(noStore()).build();
     }
 
     /** Body: the file itself (PDF, PNG or JPEG), at most 10 MB. */
@@ -119,14 +126,16 @@ public class TemplateResource {
         } catch (RejectedUploadException e) {
             return problem(Response.Status.BAD_REQUEST);
         }
+        final ValidatedUpload validated = upload;
+        // Drawing a PDF at 300 dpi is the heaviest step: bounded (503 when busy, 400 if too long).
+        TemplateService.Prepared background = imaging.run(() -> TemplateService.prepare(validated));
         String actor = AuditLog.actorOf(http);
         TemplateRecord saved;
         try {
-            saved = templates.replaceBackground(institution.get(), upload, actor);
+            saved = templates.replaceBackground(institution.get(), background, actor, http);
         } catch (IllegalArgumentException e) {
             return problem(Response.Status.BAD_REQUEST);
         }
-        audit.record(AuditEventType.TEMPLATE_CHANGE, AuditOutcome.SUCCESS, actor, "inst:" + institution.get(), http);
         return Response.ok(Map.of("width", saved.width(), "height", saved.height())).cacheControl(noStore()).build();
     }
 
@@ -145,10 +154,9 @@ public class TemplateResource {
             return problem(Response.Status.BAD_REQUEST);
         }
         String actor = AuditLog.actorOf(http);
-        if (templates.replaceLayout(institution.get(), layout.get(), actor).isEmpty()) {
+        if (templates.replaceLayout(institution.get(), layout.get(), actor, http).isEmpty()) {
             return problem(Response.Status.CONFLICT);           // upload a background first
         }
-        audit.record(AuditEventType.TEMPLATE_CHANGE, AuditOutcome.SUCCESS, actor, "inst:" + institution.get(), http);
         return Response.noContent().build();
     }
 
@@ -182,14 +190,15 @@ public class TemplateResource {
         if (text.isEmpty()) {
             return problem(Response.Status.BAD_REQUEST);
         }
-        try {
-            final Optional<TemplateLayout> chosen = layout;
-            return templates.preview(institution.get(), chosen, text.get())
-                    .map(jpeg -> Response.ok(jpeg, "image/jpeg").cacheControl(noStore()).build())
-                    .orElseGet(() -> problem(Response.Status.CONFLICT));     // no template yet
-        } catch (IllegalArgumentException e) {
-            return problem(Response.Status.BAD_REQUEST);                     // too long, unknown character
+        Optional<TemplateService.Loaded> template = templates.load(institution.get());
+        if (template.isEmpty()) {
+            return problem(Response.Status.CONFLICT);                        // no template yet
         }
+        final Optional<TemplateLayout> chosen = layout;
+        final DiplomaText filled = text.get();
+        // A text the font cannot draw or too long: IllegalArgumentException, answered 400 (REFUSED).
+        byte[] jpeg = imaging.run(() -> TemplateService.preview(composer, template.get(), chosen, filled));
+        return Response.ok(jpeg, "image/jpeg").cacheControl(noStore()).build();
     }
 
     /** The text of one diploma, strictly: exactly the five keys, all strings. */
