@@ -1,0 +1,60 @@
+# Contrat des routes du moteur (lot B) — v3 du 05/12/2026
+
+Validé par OUATTARA (front, lot A) et YEO (moteur et routes, lot B). Toute modification passe par une PR relue par l'autre.
+
+## Règles communes
+- Erreurs : `application/problem+json` générique (C2), jamais de détail interne.
+- `503` + `Retry-After` si le moteur est occupé (tâche 27) ; `429` si une limite de débit est dépassée.
+- CORS : seul `https://www.eburseal.me` ; en-têtes exposés : `Location`, `Diploma-Id`, `Copy-Id`.
+- `holderId` (matricule) n'est **jamais stocké ni journalisé** : le serveur calcule
+  `holderRef = HMAC-SHA256(clé plateforme, établissement || matricule normalisé)`
+  (normalisation : suppression des espaces et tirets, majuscules).
+- Empreinte (`Copy-Id`) : 64 bits aléatoires, 16 caractères hexadécimaux (SR-DIM-06).
+- Le diplôme scellé est un PDF reconstruit d'une page, image JPEG qualité 95 (≈ 2,5–3 Mo), avec fond de sécurité clair identique pour tous les établissements et QR code posé **avant** le scellement.
+
+## 1. Émettre — `POST /api/diplomas` (ISSUER ; établissement = celui du jeton)
+Requête `multipart/form-data` :
+- `metadata` (`application/json`) : `{"holderId":"ETU-2026-0001","title":"Licence","year":2026}`
+- `file` : PDF d'une page ou PNG, ≤ 10 Mo (validation, tâche 12)
+
+Réponse `201`, `application/pdf` (le diplôme scellé), en-têtes `Location: /api/diplomas/{diplomaId}`, `Diploma-Id`, `Copy-Id`.
+Erreurs : `400`, `403`, `503`.
+
+## 2. Nouvelle copie — `POST /api/diplomas/{id}/copies` (ISSUER du même établissement, sans corps)
+Réponse `201`, `application/pdf` : même diplôme, **nouvelle empreinte** ; en-têtes `Copy-Id`, `Location`.
+Le serveur garde la page scellée sans empreinte, **chiffrée**, jamais servie (SR-DIM-07).
+Erreurs : `404` (inconnu **ou** autre établissement, même réponse), `409` (diplôme révoqué).
+
+## 3. Liste — `GET /api/diplomas?page=0&size=20&q=...` (ISSUER ; son établissement seulement)
+`q` : recherche dans l'intitulé, ou matricule exact (le serveur compare le HMAC du matricule saisi).
+```json
+{"items":[{"diplomaId":"…","title":"Licence","year":2026,"issuedAt":"…","revokedAt":null,"copies":3}],
+ "page":0,"size":20,"total":137,
+ "counts":{"issued":137,"valid":131,"revoked":6}}
+```
+`size` ≤ 100, tri par `issuedAt` décroissant.
+
+## 4. Relire — `GET /api/diplomas/{id}` (ISSUER du même établissement)
+Un élément de la liste, plus `holderRef`. `404` sinon.
+
+## 5. Révoquer — `POST /api/diplomas/{id}/revocation` (ISSUER du même établissement, sans corps)
+`204` (déjà révoqué : `204`, idempotent) ; `404` (inconnu **ou** autre établissement).
+Date enregistrée (`revoked_at`), historique Envers, révocation définitive (trigger).
+
+## 6. Vérifier une image — `POST /api/verify` (public)
+Requête `multipart/form-data`, `file` : JPEG, PNG ou PDF, ≤ 10 Mo.
+(Le `POST /api/verify` JSON existant reste, distingué par le `Content-Type`.)
+```json
+{"verdict":"AUTHENTIC|FORGED|REVOKED|UNDETERMINED",
+ "diploma":{"institution":"SUP'COM","title":"Licence","year":2026,"issuedAt":"…"},
+ "revokedAt":"…"}
+```
+`diploma` : seulement si `AUTHENTIC` ou `REVOKED` ; `revokedAt` : seulement si `REVOKED`.
+Jamais : le destinataire de la copie (SR-DIM-08), un score ni un détail de corrélation (SR-DIM-09).
+
+## 7. Fiche publique du QR — `GET /api/registry/{id}` (public, lot A)
+`200 {"institution":"SUP'COM","title":"Licence","year":2026,"state":"VALID|REVOKED"}` ; `404` sinon.
+Jamais le `holderRef` ; limitée en débit. Le QR mène à `https://www.eburseal.me/d/{id}` : il **guide** seulement, le verdict reste celui de la photo (un QR se recopie).
+
+## Ordre de livraison (lot B)
+Sceau (3) + verdict (7) → routes 9, 10, 11 → filigrane (2) → réalignement (6) → empreinte (4).
