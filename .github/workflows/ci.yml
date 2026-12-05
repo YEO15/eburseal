@@ -246,6 +246,15 @@ jobs:
             echo "::error::External resource found"; fail=1
           fi
           exit $fail
+      - name: SHA3-224 of the login page = Java's (task 18, deploy/ci/sha3-check.html)
+        run: |
+          python3 -m http.server 8000 --bind 127.0.0.1 >/dev/null 2>&1 &
+          sleep 1
+          result=$(google-chrome --headless=new --disable-gpu --no-sandbox --virtual-time-budget=10000 \
+                     --dump-dom http://127.0.0.1:8000/deploy/ci/sha3-check.html \
+                   | grep -o '<pre id="result">[^<]*' | sed 's/.*>//')
+          echo "$result"
+          [[ $result == PASS* ]]
 
   secrets:
     name: Recherche de secrets (SR-TST-05)

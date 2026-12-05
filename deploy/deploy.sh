@@ -149,9 +149,14 @@ banner=$(for u in "https://www.$domain$suffix/" "https://api.$domain$suffix/api/
              curl -sSI --max-time 15 $([ "${INSECURE:-0}" = 1 ] && echo -k) "$u"; done \
          | grep -ciE '^(server|x-powered-by):' || true)
 # Task 24: HTTP answers a permanent redirect (301) to the same address in HTTPS, without ":443"
-redir=$(curl -sSI --max-time 15 "http://www.$domain/check?x=1" | tr -d '\r' \
-        | awk 'NR==1{c=$2} tolower($1)=="location:"{l=$2} END{print c" "l}')
-[ "$port" = 443 ] && redir_ok=$([ "$redir" = "301 https://www.$domain/check?x=1" ] && echo 1 || echo 0) || redir_ok=1
+# (checked on www. AND api.: each host has its own reference to the redirect filter)
+redirect_of() {   # host -> "<status> <location>"
+    curl -sSI --max-time 15 "http://$1.$domain/check?x=1" | tr -d '\r' \
+        | awk 'NR==1{c=$2} tolower($1)=="location:"{l=$2} END{print c" "l}'
+}
+redir="www: $(redirect_of www), api: $(redirect_of api)"
+expected="www: 301 https://www.$domain/check?x=1, api: 301 https://api.$domain/check?x=1"
+[ "$port" = 443 ] && redir_ok=$([ "$redir" = "$expected" ] && echo 1 || echo 0) || redir_ok=1
 echo "https://www.$domain$suffix/         -> $www"
 echo "https://api.$domain$suffix/api/info -> $api"
 echo "HSTS header                         -> $([ "$hsts" -ge 1 ] && echo present || echo MISSING)"
