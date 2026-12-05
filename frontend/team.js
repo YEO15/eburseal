@@ -83,6 +83,7 @@ async function invite() {
     }
     const answer = await api("/institution/staff/invitations", { method: "POST", json: { login } });
     if (answer.ok && answer.data) {
+        say(notice, "");                       // an earlier error no longer applies
         showLink(linkSlot, answer.data);
         load();
     } else if (answer.status === 409) {

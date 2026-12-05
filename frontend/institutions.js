@@ -170,6 +170,7 @@ async function inviteAdmin(id, name) {
     const answer = await api("/platform/institutions/" + encodeURIComponent(id) + "/admins",
         { method: "POST", json: { login } });
     if (answer.ok && answer.data) {
+        say(notice, "");                       // an earlier error no longer applies
         showLink(linkSlot, answer.data);
     } else if (answer.status === 409) {
         say(notice, "Cet identifiant est déjà utilisé, ou une invitation est déjà en cours pour lui.", "error");
