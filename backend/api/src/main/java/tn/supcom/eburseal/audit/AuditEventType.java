@@ -18,6 +18,12 @@ public enum AuditEventType {
     DIPLOMA_READ,
     /** Public verification: SUCCESS = AUTHENTIC, FAILURE = FORGED. */
     DIPLOMA_VERIFIED,
+    /**
+     * Public verification that could not conclude (UNDETERMINED: unknown key, unreadable input,
+     * server unable to verify). Kept apart from DIPLOMA_VERIFIED FAILURE so that a server-side
+     * fault never makes honest employers look like a fraud campaign.
+     */
+    DIPLOMA_UNDETERMINED,
     /** An auditor checked the integrity of this log. */
     AUDIT_CHECKED,
     /** Request body refused as malformed (400): fuzzing, injection attempts. */

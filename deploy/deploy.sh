@@ -22,20 +22,25 @@ step() { echo; echo "== $*"; }
 
 [ $# -ge 2 ] && [ $# -le 3 ] || die "usage: deploy.sh <env-dir> <api-war> [<www-dir>]"
 ENV_DIR=$(cd "$1" && pwd) || die "env dir not found: $1"
-WAR=$2
-WWW=${3-}
-JBOSS_HOME=${JBOSS_HOME:-/opt/wildfly}
+WAR=$(readlink -f "$2")
+WWW=${3:+$(readlink -f "$3")}
+JBOSS_HOME=$(readlink -f "${JBOSS_HOME:-/opt/wildfly}")
 REPO=$(cd "$(dirname "$0")/.." && pwd)
+# Leave the caller's directory once every path is absolute: helpers run as another account
+# (postgres, wildfly) cannot enter /home/ubuntu, and GNU find then fails silently.
+cd /
 CLI_DIR="$REPO/deploy/wildfly/cli"
 
+# --timeout: a reload (tls.cli, security.cli) can take more than the default 5 s on a small
+# server; the next CLI call then failed with "Failed to establish connection".
 # jboss-cli must run as the account that owns WildFly (local authentication through its
 # files). When the script runs as root, it drops to that account for every CLI call.
 owner=$(stat -c %U "$JBOSS_HOME/standalone" 2>/dev/null || echo "")
 cli() {
     if [ "$(id -u)" -eq 0 ] && [ -n "$owner" ] && [ "$owner" != root ]; then
-        runuser -u "$owner" -- "$JBOSS_HOME/bin/jboss-cli.sh" --connect "$@"
+        runuser -u "$owner" -- "$JBOSS_HOME/bin/jboss-cli.sh" --connect --timeout=30000 "$@"
     else
-        "$JBOSS_HOME/bin/jboss-cli.sh" --connect "$@"
+        "$JBOSS_HOME/bin/jboss-cli.sh" --connect --timeout=30000 "$@"
     fi
 }
 # Value of a key in a .properties file; empty (not an error) when the key is absent.
@@ -108,6 +113,8 @@ if [ -f "$ENV_DIR/admin-host.properties" ]; then
     cli --file="$CLI_DIR/add-host.cli" --properties="$ENV_DIR/admin-host.properties"
 fi
 cli --file="$CLI_DIR/security.cli"     --properties="$ENV_DIR/security.properties"
+# Task 24: the former 302 redirect filter is no longer referenced by any host: remove it.
+cli --command="/subsystem=undertow/configuration=filter/rewrite=http-to-https:remove" >/dev/null 2>&1 || true
 # B2/C1: PostgreSQL datasource (password only as an encrypted reference)
 cli --file="$CLI_DIR/datasource.cli"   --properties="$ENV_DIR/datasource.properties"
 
@@ -137,11 +144,22 @@ hsts=$(curl -sSI --max-time 15 $([ "${INSECURE:-0}" = 1 ] && echo -k) "https://w
 # checked against the database at startup, a failure would have stopped the deployment)
 corr=$(curl -sSI --max-time 15 $([ "${INSECURE:-0}" = 1 ] && echo -k) "https://api.$domain$suffix/api/info" \
        | grep -ci '^x-correlation-id' || true)
+# Task 24: no banner revealing the server (Server, X-Powered-By), on the site and the API
+banner=$(for u in "https://www.$domain$suffix/" "https://api.$domain$suffix/api/info"; do
+             curl -sSI --max-time 15 $([ "${INSECURE:-0}" = 1 ] && echo -k) "$u"; done \
+         | grep -ciE '^(server|x-powered-by):' || true)
+# Task 24: HTTP answers a permanent redirect (301) to the same address in HTTPS, without ":443"
+redir=$(curl -sSI --max-time 15 "http://www.$domain/check?x=1" | tr -d '\r' \
+        | awk 'NR==1{c=$2} tolower($1)=="location:"{l=$2} END{print c" "l}')
+[ "$port" = 443 ] && redir_ok=$([ "$redir" = "301 https://www.$domain/check?x=1" ] && echo 1 || echo 0) || redir_ok=1
 echo "https://www.$domain$suffix/         -> $www"
 echo "https://api.$domain$suffix/api/info -> $api"
 echo "HSTS header                         -> $([ "$hsts" -ge 1 ] && echo present || echo MISSING)"
 echo "X-Correlation-Id (C1)               -> $([ "$corr" -ge 1 ] && echo present || echo MISSING)"
-[ "$www" = 200 ] && [ "$api" = 200 ] && [ "$hsts" -ge 1 ] && [ "$corr" -ge 1 ] || die "smoke test failed"
+echo "Server / X-Powered-By banner        -> $([ "$banner" -eq 0 ] && echo absent || echo PRESENT)"
+echo "HTTP -> HTTPS redirect              -> $redir"
+[ "$www" = 200 ] && [ "$api" = 200 ] && [ "$hsts" -ge 1 ] && [ "$corr" -ge 1 ] \
+    && [ "$banner" -eq 0 ] && [ "$redir_ok" = 1 ] || die "smoke test failed"
 
 echo
 echo "Deployment OK."

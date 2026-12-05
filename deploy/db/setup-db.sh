@@ -34,8 +34,11 @@ case "${2-}" in
     --rotate-password) ROTATE=1 ;;
     *) die "unknown option: $2" ;;
 esac
-JBOSS_HOME=${JBOSS_HOME:-/opt/wildfly}
+JBOSS_HOME=$(readlink -f "${JBOSS_HOME:-/opt/wildfly}")
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
+# Leave the caller's directory once every path is absolute: helpers run as another account
+# (postgres, wildfly) cannot enter /home/ubuntu, and GNU find then fails silently.
+cd /
 DB=eburseal
 APP_ROLE=eburseal_app
 JDBC_VERSION=42.7.7
@@ -85,7 +88,7 @@ SQL
 echo "only $APP_ROLE may connect to $DB; no one may create objects in it"
 
 step "4. Password of $APP_ROLE"
-has_secret=$(runuser -u "$owner" -- "$JBOSS_HOME/bin/jboss-cli.sh" --connect \
+has_secret=$(runuser -u "$owner" -- "$JBOSS_HOME/bin/jboss-cli.sh" --connect --timeout=30000 \
     --command="/system-property=eburseal.db.password:read-resource" 2>/dev/null | grep -c '"outcome" => "success"' || true)
 if [ "$has_secret" = 1 ] && [ "$ROTATE" = 0 ]; then
     echo "kept (already in the credential store; --rotate-password to change it)"

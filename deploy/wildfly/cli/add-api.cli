@@ -54,8 +54,12 @@ end-if
 if (outcome != success) of /subsystem=undertow/server=default-server/host=${api.name}-host/filter-ref=hsts-header:read-resource
     /subsystem=undertow/server=default-server/host=${api.name}-host/filter-ref=hsts-header:add(predicate="secure")
 end-if
-if (outcome != success) of /subsystem=undertow/server=default-server/host=${api.name}-host/filter-ref=http-to-https:read-resource
-    /subsystem=undertow/server=default-server/host=${api.name}-host/filter-ref=http-to-https:add(predicate="not secure")
+# EBURSEAL (tâche 24) : redirection 301 (filtre https-redirect, défini dans default-host.cli)
+if (outcome == success) of /subsystem=undertow/server=default-server/host=${api.name}-host/filter-ref=http-to-https:read-resource
+    /subsystem=undertow/server=default-server/host=${api.name}-host/filter-ref=http-to-https:remove
+end-if
+if (outcome != success) of /subsystem=undertow/server=default-server/host=${api.name}-host/filter-ref=https-redirect:read-resource
+    /subsystem=undertow/server=default-server/host=${api.name}-host/filter-ref=https-redirect:add(predicate="not secure")
 end-if
 # EBURSEAL (SR-DEP-03) : en-têtes absents de la version d'origine sur l'hôte de l'API
 if (outcome != success) of /subsystem=undertow/server=default-server/host=${api.name}-host/filter-ref=content-type-options:read-resource

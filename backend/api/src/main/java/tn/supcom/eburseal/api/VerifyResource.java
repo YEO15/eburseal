@@ -14,6 +14,7 @@ import tn.supcom.eburseal.audit.AuditEventType;
 import tn.supcom.eburseal.audit.AuditLog;
 import tn.supcom.eburseal.audit.AuditOutcome;
 import tn.supcom.eburseal.commun.IssuedDiploma;
+import tn.supcom.eburseal.commun.Verdict;
 import tn.supcom.eburseal.security.AuthorizationFailureMapper;
 
 import java.util.Map;
@@ -48,9 +49,13 @@ public class VerifyResource {
         }
         Map<String, String> answer = answer(diploma.get());
         if (audit != null) {
-            boolean authentic = "AUTHENTIC".equals(answer.get("verdict"));
-            audit.tryRecord(AuditEventType.DIPLOMA_VERIFIED, authentic ? AuditOutcome.SUCCESS : AuditOutcome.FAILURE,
-                    AuditLog.actorOf(http), diploma.get().diplomaId(), http);
+            String verdict = answer.get("verdict");
+            // FORGED feeds the fraud detection point; UNDETERMINED is recorded apart (a server
+            // fault must not turn honest employers into suspects), with its own, higher threshold.
+            AuditEventType type = Verdict.UNDETERMINED.name().equals(verdict)
+                    ? AuditEventType.DIPLOMA_UNDETERMINED : AuditEventType.DIPLOMA_VERIFIED;
+            AuditOutcome outcome = Verdict.AUTHENTIC.name().equals(verdict) ? AuditOutcome.SUCCESS : AuditOutcome.FAILURE;
+            audit.tryRecord(type, outcome, AuditLog.actorOf(http), diploma.get().diplomaId(), http);
         }
         return Response.ok(answer).build();
     }

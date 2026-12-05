@@ -100,6 +100,15 @@ class DetectorTest {
     }
 
     @Test
+    void inconclusiveVerificationsAreNotFraudButABulkOfThemIs() {
+        AuditRecord undetermined = event(AuditEventType.DIPLOMA_UNDETERMINED, AuditOutcome.FAILURE, "anonymous", CLIENT_A);
+        // A misconfigured server: an employer checking a few diplomas is never a suspect.
+        assertTrue(feed(19, undetermined).isEmpty());
+        // Invented key ids in bulk, to avoid the FORGED counter: caught by its own point.
+        assertEquals(DetectionPoint.FRAUD_UNVERIFIABLE_DIPLOMAS, feed(1, undetermined).get(0).point());
+    }
+
+    @Test
     void blocksExpire() {
         detector.block("c:" + CLIENT_A, T0, Duration.ofSeconds(900));
         assertTrue(detector.isBlocked(CLIENT_A, null, T0.plusSeconds(899)));
