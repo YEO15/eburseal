@@ -213,6 +213,26 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: ci-${{ github.run_id }}
         run: bash deploy/ci/history-check.sh
+      - name: Backup (task 23) — encrypted archive, then restored into a separate database
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+          PGDATABASE: postgres
+          # pg_dump must be at least the server's version: use the service's own image.
+          PG_DUMP: docker run --rm -i --network host -e PGHOST -e PGUSER -e PGPASSWORD -e PGDATABASE postgres:17 pg_dump
+          PG_RESTORE: docker run --rm -i --network host -e PGHOST -e PGUSER -e PGPASSWORD postgres:17 pg_restore
+        run: |
+          sudo apt-get install -y -q age >/dev/null
+          W="$RUNNER_TEMP/wildfly-$WILDFLY_VERSION"
+          mkdir -p "$RUNNER_TEMP/backup-env" "$RUNNER_TEMP/backup-admin"
+          age-keygen -o "$RUNNER_TEMP/backup-admin/key.txt" 2>/dev/null
+          printf 'backup.recipient=%s\nbackup.dir=%s\n' "$(age-keygen -y "$RUNNER_TEMP/backup-admin/key.txt")" \
+              "$RUNNER_TEMP/backups" > "$RUNNER_TEMP/backup-env/backup.properties"
+          JBOSS_HOME="$W" bash deploy/backup/backup.sh "$RUNNER_TEMP/backup-env"
+          archive=$(ls -1t "$RUNNER_TEMP"/backups/eburseal-*.tar.age | head -1)
+          if grep -q 'ENC::' "$archive"; then echo "::error::backup is not encrypted"; exit 1; fi
+          bash deploy/backup/restore-check.sh "$archive" "$RUNNER_TEMP/backup-admin/key.txt"
       - name: Intrusion detection — each attack detected, audited, blocked, then released
         env:
           API: https://localhost:8443/api-1.0/api
