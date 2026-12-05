@@ -51,6 +51,21 @@ final class JsonBodies {
                 text(json, "holderRef"), text(json, "title"), integer(json, "year"))));
     }
 
+    /** Task 15: a strict JSON object with exactly these string fields, as a map, or empty. */
+    static Optional<Map<String, String>> strings(String body, String... fields) {
+        Map<String, ValueType> schema = new java.util.HashMap<>();
+        for (String field : fields) {
+            schema.put(field, ValueType.STRING);
+        }
+        return object(body, schema).map(json -> {
+            Map<String, String> values = new java.util.HashMap<>();
+            for (String field : fields) {
+                values.put(field, json.getString(field));
+            }
+            return Map.copyOf(values);
+        });
+    }
+
     static Optional<IssuedDiploma> diploma(String body) {
         return object(body, DIPLOMA_SCHEMA).flatMap(json -> build(() -> new IssuedDiploma(
                 text(json, "diplomaId"), text(json, "institution"), text(json, "holderRef"),

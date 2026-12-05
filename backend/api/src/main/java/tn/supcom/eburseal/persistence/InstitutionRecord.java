@@ -8,13 +8,14 @@ import java.time.Instant;
 
 /**
  * An institution as stored in PostgreSQL (task 14, deploy/db/accounts.sql).
- * Read-only for now: approval and suspension come with task 15.
+ * Created and suspended by the platform administrator (task 15).
  */
 @Entity
 @Table(name = "institution")
 public class InstitutionRecord {
 
     public static final String ACTIVE = "ACTIVE";
+    public static final String SUSPENDED = "SUSPENDED";
 
     @Id
     @Column(name = "institution_id", nullable = false, updatable = false, length = 40)
@@ -50,5 +51,10 @@ public class InstitutionRecord {
 
     public String status() {
         return status;
+    }
+
+    /** Task 15: ACTIVE or SUSPENDED (checked by the database too). */
+    public void changeStatus(String newStatus) {
+        this.status = newStatus;
     }
 }

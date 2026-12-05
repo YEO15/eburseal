@@ -112,7 +112,7 @@ jobs:
           echo "PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
           BCPROV=$(ls ~/.m2/repository/org/bouncycastle/bcprov-jdk18on/*/bcprov-jdk18on-*.jar | head -1)
           CP="backend/iam/target/classes:$BCPROV"
-          for account in "ci-issuer ISSUER supcom" "ci-user UTILISATEUR" "ci-esatic ISSUER esatic" "ci-auditor AUDITEUR"; do
+          for account in "ci-issuer ISSUER supcom" "ci-user UTILISATEUR" "ci-esatic ISSUER esatic" "ci-auditor AUDITEUR" "ci-admin ADMINISTRATEUR"; do
             printf '%s\n' "$PASSWORD" | java -cp "$CP" tn.supcom.eburseal.iam.AccountTool \
               --password-stdin $account --append "$RUNNER_TEMP/users.txt"
           done
@@ -127,6 +127,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/history.sql    # Envers: append-only diploma history
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/accounts.sql   # task 14: accounts and institutions
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/institution-keys.sql   # task 13: sealed institution keys
+          psql -v ON_ERROR_STOP=1 -q -f deploy/db/onboarding.sql   # task 15: activation links
           bash deploy/db/import-accounts.sh "$RUNNER_TEMP/users.txt"   # same script as in production
           DB_PASSWORD=$(openssl rand -hex 24)
           echo "::add-mask::$DB_PASSWORD"
@@ -185,6 +186,23 @@ jobs:
         # Before the restart below: its 2 refused logins are then forgotten by the in-memory
         # login throttle (20 failures per client), whose budget ids-check.sh uses entirely.
         run: bash deploy/ci/accounts-check.sh
+      - name: Institution onboarding (task 15) — creation, single-use activation, suspension
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        # Also before the restart: 1 refused login and 3 rejected links, then forgotten.
+        run: bash deploy/ci/onboarding-check.sh
+      - name: Issuer accounts (task 16) — own institution only, immediate revocation
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        run: bash deploy/ci/staff-check.sh
       - name: Persistance des clés (A3) — diplôme et jeton valides après redémarrage
         env:
           API: https://localhost:8443/api-1.0/api
