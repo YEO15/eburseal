@@ -47,6 +47,11 @@
             <groupId>org.apache.pdfbox</groupId>
             <artifactId>pdfbox</artifactId>
         </dependency>
+        <!-- Task 21: QR code of the verification link (Apache 2.0) -->
+        <dependency>
+            <groupId>com.google.zxing</groupId>
+            <artifactId>core</artifactId>
+        </dependency>
         <!-- B2 history: Hibernate Envers, provided by WildFly 42 (not packaged in the WAR) -->
         <dependency>
             <groupId>org.hibernate.orm</groupId>

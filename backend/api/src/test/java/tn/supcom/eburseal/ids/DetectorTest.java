@@ -70,6 +70,16 @@ class DetectorTest {
     }
 
     @Test
+    void registryEnumerationIsCountedPerClientAndOnlyForMisses() {
+        AuditRecord miss = event(AuditEventType.REGISTRY_LOOKUP, AuditOutcome.FAILURE, "anonymous", CLIENT_A);
+        AuditRecord hit = event(AuditEventType.REGISTRY_LOOKUP, AuditOutcome.SUCCESS, "anonymous", CLIENT_A);
+        assertTrue(feed(30, hit).isEmpty());                                  // honest QR scans
+        assertTrue(feed(9, miss).isEmpty());
+        List<Detector.Alert> alerts = detector.observe(miss, T0.plusSeconds(9));
+        assertEquals(List.of(new Detector.Alert(DetectionPoint.ENUM_REGISTRY, "c:" + CLIENT_A)), alerts);
+    }
+
+    @Test
     void idorIsCountedPerAccountAndOnlyForRefusals() {
         AuditRecord denied = event(AuditEventType.DIPLOMA_READ, AuditOutcome.DENIED, "ci-esatic", CLIENT_A);
         AuditRecord allowed = event(AuditEventType.DIPLOMA_READ, AuditOutcome.SUCCESS, "ci-esatic", CLIENT_A);
