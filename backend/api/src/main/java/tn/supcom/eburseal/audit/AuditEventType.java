@@ -38,5 +38,7 @@ public enum AuditEventType {
      */
     PRIVILEGE_CHANGE,
     /** Task 21: public page of a diploma (QR code). FAILURE: unknown id (possible enumeration). */
-    REGISTRY_LOOKUP
+    REGISTRY_LOOKUP,
+    /** Task 21: an institution's diploma template (background or layout) changed. */
+    TEMPLATE_CHANGE
 }
