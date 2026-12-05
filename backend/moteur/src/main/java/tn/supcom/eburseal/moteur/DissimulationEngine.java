@@ -30,7 +30,8 @@ public interface DissimulationEngine {
      * </ol>
      *
      * @param diploma already signed by the institution (crypto module), for {@code keys.kid()}
-     * @param copyId  lowercase UUID v4 identifying this copy; the caller records to whom it is given
+     * @param copyId  64-bit fingerprint of this copy, 16 lowercase hex characters (API contract v4);
+     *                the caller records to whom it is given
      * @throws IllegalArgumentException if {@code diploma} does not belong to {@code keys}
      */
     SealedDocument seal(DocumentImage page, IssuedDiploma diploma, String copyId,
