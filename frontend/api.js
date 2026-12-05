@@ -101,6 +101,7 @@ export const MESSAGES = {
     404: "Élément introuvable.",
     409: "Cette opération n'est pas possible dans l'état actuel.",
     413: "Fichier trop volumineux.",
+    503: "Le service est très sollicité : nouvelle tentative dans quelques secondes.",
     429: "Trop de tentatives : réessayez plus tard.",
     network: "Service indisponible : vérifiez votre connexion et réessayez.",
     server: "Erreur du service : réessayez plus tard."
@@ -163,10 +164,11 @@ export async function api(path, { method = "GET", json, body, contentType, auth 
             status: response.status,
             data: response.ok ? data : null,
             message: response.ok ? "" : (MESSAGES[response.status] || MESSAGES.server),
-            retryAfter: Number.isFinite(retry) && retry > 0 ? retry : 0
+            retryAfter: Number.isFinite(retry) && retry > 0 ? retry : 0,
+            headers: response.headers
         };
     } catch {
-        return { ok: false, status: 0, data: null, message: MESSAGES.network, retryAfter: 0 };
+        return { ok: false, status: 0, data: null, message: MESSAGES.network, retryAfter: 0, headers: new Headers() };
     } finally {
         clearTimeout(timer);
     }
