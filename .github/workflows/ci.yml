@@ -126,6 +126,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/audit.sql      # C1: append-only audit log
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/history.sql    # Envers: append-only diploma history
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/accounts.sql   # task 14: accounts and institutions
+          psql -v ON_ERROR_STOP=1 -q -f deploy/db/institution-keys.sql   # task 13: sealed institution keys
           bash deploy/db/import-accounts.sh "$RUNNER_TEMP/users.txt"   # same script as in production
           DB_PASSWORD=$(openssl rand -hex 24)
           echo "::add-mask::$DB_PASSWORD"
