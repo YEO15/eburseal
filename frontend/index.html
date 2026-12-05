@@ -4,25 +4,72 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
+  <meta name="description" content="Vérifiez en quelques secondes qu'un diplôme est authentique, à partir d'une photo, d'un scan ou du PDF.">
   <title>EburSeal — Vérifier un diplôme</title>
   <link rel="icon" type="image/png" href="/icon-192.png">
   <link rel="stylesheet" href="/style.css">
-  <script src="/app.js" defer></script>
+  <script type="module" src="/verify.js"></script>
 </head>
-<body>
-  <main>
-    <h1>EburSeal</h1>
-    <p class="tagline">Le sceau invisible des diplômes ivoiriens.</p>
+<body class="public">
+  <header class="pub-top">
+    <a class="brand" href="/"><img src="/icon-192.png" alt="" width="28" height="28"><span>EburSeal</span></a>
+    <a class="pub-staff" href="/staff.html" id="staff-link">Espace établissement</a>
+  </header>
 
-    <section aria-labelledby="verify-title">
-      <h2 id="verify-title">Vérifier un diplôme</h2>
-      <form id="verify-form" novalidate>
-        <label for="diploma">Collez ici le diplôme numérique (format JSON) :</label>
-        <textarea id="diploma" rows="10" maxlength="4096" spellcheck="false" autocomplete="off" required></textarea>
-        <button type="submit" id="verify-button">Vérifier</button>
-      </form>
-      <p id="result" role="status" aria-live="polite" hidden></p>
+  <main id="pub">
+    <p id="pub-notice" role="status" aria-live="polite" hidden></p>
+
+    <!-- Home: choose a photo or a file -->
+    <section id="pub-home" class="pub-home">
+      <h1>Vérifiez un diplôme en quelques secondes</h1>
+      <p class="pub-sub">Une photo, un scan ou le PDF reçu suffit. Rien n'est conservé.</p>
+      <div class="pub-choices">
+        <button type="button" class="pub-choice" data-pick="camera">
+          <span class="pub-choice-title">Prendre une photo</span>
+          <small>avec votre téléphone</small>
+        </button>
+        <button type="button" class="pub-choice drop" data-pick="file" id="pub-drop">
+          <span class="pub-choice-title">Déposer un fichier</span>
+          <small>photo, scan ou PDF · glissez-le ici</small>
+        </button>
+      </div>
+      <ul class="pub-tips">
+        <li>Document à plat</li>
+        <li>Bien éclairé</li>
+        <li>Entier dans le cadre</li>
+      </ul>
+      <div class="pub-how">
+        <div><b data-icon="shield-check">Sceau invisible</b>Chaque diplôme porte une signature cachée dans l'image.</div>
+        <div><b data-icon="eye">Résistant</b>Elle survit à l'impression, au scan et à la photo.</div>
+        <div><b data-icon="lock">Confidentiel</b>Aucune donnée personnelle n'est affichée ni gardée.</div>
+      </div>
     </section>
+
+    <!-- Page opened by the QR code printed on the diploma: /d/{id} -->
+    <section id="pub-qr" class="pub-card pub-qr" hidden aria-live="polite"></section>
+
+    <!-- Verification in progress -->
+    <section id="pub-analyse" class="pub-grid" hidden>
+      <div class="pub-doc" id="pub-analyse-doc"></div>
+      <div class="pub-panel">
+        <h2>Vérification en cours</h2>
+        <ol class="pub-steps" id="pub-steps">
+          <li>Lecture du document</li>
+          <li>Recherche du sceau de l'établissement</li>
+          <li>Contrôle auprès du registre</li>
+        </ol>
+        <div class="pub-bar" aria-hidden="true"><i id="pub-bar"></i></div>
+        <p class="pub-small">Quelques secondes. Le document n'est pas conservé.</p>
+      </div>
+    </section>
+
+    <!-- One verdict, built by verify.js -->
+    <section id="pub-result" hidden tabindex="-1"></section>
+
+    <input type="file" id="pick-camera" accept="image/*" capture="environment" hidden>
+    <input type="file" id="pick-file" accept="image/jpeg,image/png,application/pdf,.pdf" hidden>
   </main>
+
+  <footer class="pub-foot">EburSeal · Vérification des diplômes</footer>
 </body>
 </html>
