@@ -1,6 +1,7 @@
 package tn.supcom.eburseal.moteur;
 
 import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.io.MemoryUsageSetting;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.rendering.ImageType;
@@ -23,16 +24,19 @@ import java.util.Objects;
  *   <li>a page that would exceed the bounds of {@link DocumentImage} at {@value #DPI} dpi
  *       (a tiny file can declare a gigantic page and exhaust memory).</li>
  * </ul>
- * The time and memory limits of the parsing itself (30 s, bounded concurrency) are enforced by
- * the bounded executor of task 27; this class checks {@link Thread#interrupted()} so that it can
- * be stopped. The uploaded file is validated before (task 12): this is defence in depth.
+ * The parser itself may use at most {@value #PARSE_MEMORY} bytes of memory. These limits are the
+ * same as the upload validation (task 12, UploadLimits): a file accepted there is always
+ * processable here. The time limit (30 s, bounded concurrency) is enforced by the bounded
+ * executor of task 27; this class checks {@link Thread#interrupted()} so that it can be stopped.
  */
 public final class PdfRasterizer {
 
     /** Resolution of the picture (SR-INT-02): an A4 page gives about 2480 x 3508 pixels. */
     public static final int DPI = 300;
-    /** Largest accepted PDF. */
-    public static final int MAX_BYTES = 5 * 1024 * 1024;
+    /** Largest accepted PDF: 10 MiB, as UploadLimits.MAX_BYTES (task 12). */
+    public static final int MAX_BYTES = 10 * 1024 * 1024;
+    /** Memory PDFBox may use to parse one PDF: 64 MiB, as UploadLimits.PDF_PARSE_MEMORY (task 12). */
+    public static final long PARSE_MEMORY = 64L * 1024 * 1024;
 
     private static final float POINTS_PER_INCH = 72f;
 
@@ -50,7 +54,8 @@ public final class PdfRasterizer {
         if (pdf.length > MAX_BYTES) {
             throw new IllegalArgumentException("PDF too large");
         }
-        try (PDDocument document = Loader.loadPDF(pdf)) {
+        try (PDDocument document = Loader.loadPDF(pdf, "", null, null,
+                MemoryUsageSetting.setupMainMemoryOnly(PARSE_MEMORY).streamCache)) {
             if (document.isEncrypted()) {
                 throw new IllegalArgumentException("encrypted PDF refused");
             }
