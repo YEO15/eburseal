@@ -1,4 +1,4 @@
-# Contrat des routes du moteur (lot B) — v5 du 05/12/2026
+# Contrat des routes du moteur (lot B) — v5.1 du 05/12/2026
 
 Validé par OUATTARA (front, lot A) et YEO (moteur et routes, lot B). Toute modification passe par une PR relue par l'autre.
 
@@ -28,7 +28,9 @@ Seul `mention` est facultatif.
 Le serveur : compose la page (modèle + fond de sécurité), pose le QR code, scelle (sceau, filigrane, empreinte), renvoie le PDF.
 
 Réponse `201`, `application/pdf` (le diplôme scellé), en-têtes `Location: /api/diplomas/{diplomaId}`, `Diploma-Id`, `Copy-Id`.
-Erreurs : `400` (champ refusé), `403`, `409` (l'établissement n'a pas encore de modèle, **ou** même titulaire, même intitulé et même année déjà émis : demander une nouvelle copie, section 2), `503`.
+Erreurs : `400` (champ refusé), `403`, `503`, et deux cas de `409` :
+- **sans** en-tête `Diploma-Id` : l'établissement n'a pas encore de modèle (l'émission se met en pause) ;
+- **avec** l'en-tête `Diploma-Id` (identifiant du diplôme déjà émis) : même titulaire, même intitulé et même année déjà émis **dans cet établissement** ; demander une nouvelle copie (section 2). Aucune fuite : seul l'établissement de l'émetteur est concerné.
 
 ## 2. Nouvelle copie — `POST /api/diplomas/{id}/copies` (ISSUER du même établissement, sans corps)
 Réponse `201`, `application/pdf` : même diplôme, **nouvelle empreinte** ; en-têtes `Copy-Id`, `Location`.
