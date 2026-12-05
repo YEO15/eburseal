@@ -33,7 +33,6 @@
         <button type="submit" id="login-submit">Se connecter</button>
       </form>
       <p id="login-message" role="status" aria-live="polite" hidden></p>
-      <p class="hint">Le mot de passe ne quitte jamais votre navigateur : seule son empreinte SHA3-224 est envoyée.</p>
     </section>
 
     <section id="view-issuer" hidden>
@@ -53,7 +52,7 @@
 
     <section id="view-audit" hidden>
       <h2>Journal d'audit</h2>
-      <p>Vérifie que le journal d'audit n'a été ni modifié, ni tronqué (chaîne HMAC).</p>
+      <p>Contrôlez que l'historique des opérations n'a été ni modifié ni supprimé.</p>
       <button type="button" id="audit-check">Vérifier l'intégrité</button>
       <p id="audit-result" role="status" aria-live="polite" hidden></p>
     </section>

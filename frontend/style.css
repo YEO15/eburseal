@@ -29,4 +29,3 @@ main > section + section, main > p + section { margin-top: 16px; }
 /* Task 18: login form */
 #login-form { display: grid; gap: 6px; max-width: 360px; }
 #login-form input { padding: 10px; font-size: 16px; border: 1px solid #b8c2cc; border-radius: 6px; }
-.hint { font-size: 13px; color: #5a6573; }
