@@ -5,7 +5,7 @@
 #   deploy/deploy.sh <env-dir> <api-war> [<www-dir>]
 #     env-dir : directory of the environment's .properties, kept OUTSIDE the repository
 #               (prod: /opt/eburseal/env/prod ; dev: deploy/wildfly/env/dev, git-ignored)
-#               required: tls, default-host, api, security, datasource ; optional: admin-host
+#               required: tls, default-host, api, datasource ; optional: admin-host
 #               (datasource.properties is written by deploy/db/setup-db.sh, run it first)
 #               (A3: no password in them: secrets live in the Elytron credential store)
 #     api-war : the API archive built by Maven (backend/api/target/api-1.0.war)
@@ -48,7 +48,7 @@ prop() { { grep -E "^$2=" "$ENV_DIR/$1.properties" || true; } | head -1 | cut -d
 
 step "1. Checks"
 [ -x "$JBOSS_HOME/bin/jboss-cli.sh" ] || die "WildFly not found in $JBOSS_HOME"
-for p in tls default-host api security; do
+for p in tls default-host api; do
     [ -f "$ENV_DIR/$p.properties" ] || die "missing $ENV_DIR/$p.properties"
 done
 # B2/C1: the API stores diplomas and the audit log in PostgreSQL.
@@ -112,7 +112,7 @@ cli --file="$CLI_DIR/add-api.cli"      --properties="$ENV_DIR/api.properties"
 if [ -f "$ENV_DIR/admin-host.properties" ]; then
     cli --file="$CLI_DIR/add-host.cli" --properties="$ENV_DIR/admin-host.properties"
 fi
-cli --file="$CLI_DIR/security.cli"     --properties="$ENV_DIR/security.properties"
+cli --file="$CLI_DIR/security.cli"
 # Task 24: the former 302 redirect filter is no longer referenced by any host: remove it.
 cli --command="/subsystem=undertow/configuration=filter/rewrite=http-to-https:remove" >/dev/null 2>&1 || true
 # B2/C1: PostgreSQL datasource (password only as an encrypted reference)
