@@ -9,6 +9,7 @@ import { sha3_224Hex } from "./sha3.js";
 import { hasActivation, showActivation, takeActivationToken } from "./activation.js";
 import { resetInstitutions, showInstitutions } from "./institutions.js";
 import { resetTeam, showTeam } from "./team.js";
+import { resetTemplate, showTemplate } from "./template.js";
 
 /** Views and the roles allowed to see them; the first allowed view is the role's home. */
 const VIEWS = {
@@ -16,16 +17,20 @@ const VIEWS = {
     activation: [],
     issuer: ["ISSUER"],
     institution: ["INSTITUTION_ADMIN"],
+    template: ["INSTITUTION_ADMIN"],
     admin: ["ADMINISTRATEUR"],
     audit: ["AUDITEUR"]
 };
-const LABELS = { issuer: "Diplômes", institution: "Mon équipe", admin: "Établissements", audit: "Audit" };
-const NAV_ICONS = { issuer: "file-certificate", institution: "users", admin: "building", audit: "shield-check" };
+const LABELS = { issuer: "Diplômes", institution: "Mon équipe", template: "Modèle de diplôme", admin: "Établissements",
+    audit: "Audit" };
+const NAV_ICONS = { issuer: "file-certificate", institution: "users", template: "template", admin: "building",
+    audit: "shield-check" };
 /** What happens when a view is shown (data loaded each time: always the current state). */
 const ON_SHOW = {
     activation: () => showActivation(activated),
     admin: () => showInstitutions(notice),
-    institution: () => showTeam(notice)
+    institution: () => showTeam(notice),
+    template: () => showTemplate(notice)
 };
 let shownView = null;
 
@@ -108,6 +113,7 @@ onSessionChange((user, reason) => {
     if (user === null) {
         resetInstitutions();                        // nothing of the previous session stays on screen
         resetTeam();
+        resetTemplate();
     }
     shownView = null;                               // the new session reloads its view
     renderHeader(user);

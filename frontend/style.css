@@ -189,3 +189,57 @@ dialog p#dialog-text { margin: 0 0 16px; color: var(--muted); line-height: 1.5; 
   .topbar nav { order: 3; flex: 1 1 auto; }
   .topbar #whoami { order: 4; }
 }
+
+/* Task 21: diploma template editor. EburSeal Serif = the font of the diplomas (OFL, fonts/OFL.txt) */
+@font-face { font-family: "EburSeal Serif"; src: url("/fonts/EburSealSerif-Regular.ttf") format("truetype"); font-weight: 400; font-style: normal; }
+@font-face { font-family: "EburSeal Serif"; src: url("/fonts/EburSealSerif-Bold.ttf") format("truetype"); font-weight: 700; font-style: normal; }
+@font-face { font-family: "EburSeal Serif"; src: url("/fonts/EburSealSerif-Italic.ttf") format("truetype"); font-weight: 400; font-style: italic; }
+.dropzone { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 40px 20px; text-align: center;
+            background: #fff; border: 2px dashed #9fb0c4; border-radius: 14px; color: var(--muted); cursor: pointer; }
+.dropzone.over { border-color: var(--navy); background: #eef3fa; }
+.dropzone .empty-icon { margin-bottom: 4px; }
+.dropzone h3 { margin: 4px 0 0; color: var(--ink); font-size: 18px; }
+.dropzone p { margin: 0; max-width: 34em; }
+.editor { display: grid; grid-template-columns: minmax(0, 7fr) minmax(260px, 4fr); gap: 20px; align-items: start; }
+.paper-wrap { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-bottom: 12px; }
+.seg button { margin: 0; padding: 7px 14px; border-radius: 0; background: #fff; color: var(--navy); font-size: 14px;
+              display: inline-flex; align-items: center; gap: 6px; }
+.seg button[aria-pressed="true"] { background: var(--navy); color: #fff; }
+.paper { position: relative; line-height: 0; user-select: none; touch-action: none; border-radius: 4px; overflow: hidden;
+         box-shadow: 0 1px 3px rgba(14, 36, 67, 0.15); }
+.paper img { width: 100%; height: auto; display: block; }
+.paper-wrap img.paper { width: 100%; height: auto; display: block; }
+.paper .guide { position: absolute; top: 0; bottom: 0; left: 50%; border-left: 1px dashed #2f6fdb; opacity: 0; pointer-events: none; }
+.paper.snapping .guide { opacity: 0.8; }
+.chip { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; line-height: 1.15; cursor: grab;
+        font-family: "EburSeal Serif", Georgia, serif; color: #1e1e28; padding: 0.15em 0.4em; border-radius: 4px;
+        outline: 1.5px dashed rgba(47, 111, 219, 0.85); background: rgba(47, 111, 219, 0.06); }
+.chip:hover, .chip:focus-visible { outline-style: solid; background: rgba(47, 111, 219, 0.14); }
+.chip.dragging { cursor: grabbing; outline-style: solid; }
+.chip.name { font-weight: 700; }
+.chip.mention { font-style: italic; }
+.chip[hidden] { display: none !important; }
+.fields { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+.fields h3 { margin: 0 0 4px; font-size: 16px; }
+.fields > p { margin: 0 0 12px; font-size: 13px; color: var(--muted); }
+.field-row { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+             margin-bottom: 8px; font-size: 14px; }
+.field-row .swatch { width: 12px; height: 12px; border-radius: 3px; border: 1.5px dashed #2f6fdb; flex: none; }
+.field-row .grow { flex: 1; }
+.field-row .locked { font-size: 12px; color: var(--muted); }
+.field-row.auto { border-style: dashed; color: var(--muted); }
+.switch { position: relative; width: 38px; height: 22px; flex: none; }
+.switch input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.switch span { position: absolute; inset: 0; border-radius: 999px; background: #c5cdd6; transition: background 0.15s; pointer-events: none; }
+.switch span::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff;
+                      transition: transform 0.15s; }
+.switch input:checked + span { background: var(--navy); }
+.switch input:checked + span::after { transform: translateX(16px); }
+.switch input:focus-visible + span { outline: 3px solid rgba(212, 160, 23, 0.6); outline-offset: 2px; }
+.fields .tip { display: flex; gap: 6px; align-items: flex-start; font-size: 13px; color: var(--muted); margin: 12px 0 14px; }
+.fields .actions { margin-top: 0; flex-direction: row; justify-content: flex-start; flex-wrap: wrap; }
+.dirty { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--wait); font-weight: 600; margin-top: 10px; }
+@media (max-width: 900px) {
+  .editor { grid-template-columns: 1fr; }
+}

@@ -111,9 +111,11 @@ export const MESSAGES = {
  * a network error or a timeout gives status 0. A 401 on an authenticated call ends the session.
  *
  * @param {string} path      e.g. "/audit/integrity" (relative to API_BASE, never a full URL)
- * @param {object} options   { method, json, body, contentType, auth (default true) }
+ * @param {object} options   { method, json, body, contentType, auth (default true),
+ *                           as: "json" (default) or "blob" (an image), timeout in ms (uploads) }
  */
-export async function api(path, { method = "GET", json, body, contentType, auth = true } = {}) {
+export async function api(path, { method = "GET", json, body, contentType, auth = true, as = "json",
+    timeout = TIMEOUT_MS } = {}) {
     if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) {
         throw new Error("relative API path expected");
     }
@@ -130,7 +132,7 @@ export async function api(path, { method = "GET", json, body, contentType, auth 
         headers.Authorization = "Bearer " + sentToken;
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), Math.min(Math.max(timeout, 1000), 120000));
     try {
         const response = await fetch(API_BASE + path, {
             method,
@@ -147,7 +149,9 @@ export async function api(path, { method = "GET", json, body, contentType, auth 
         }
         const retry = Number(response.headers.get("Retry-After"));
         let data = null;
-        if ((response.headers.get("Content-Type") || "").startsWith("application/json")) {
+        if (as === "blob" && response.ok) {
+            data = await response.blob();
+        } else if ((response.headers.get("Content-Type") || "").startsWith("application/json")) {
             try {
                 data = await response.json();
             } catch {
@@ -177,7 +181,7 @@ export async function api(path, { method = "GET", json, body, contentType, auth 
 const SAFE_ATTRIBUTES = new Set(["id", "for", "type", "name", "value", "role", "href", "colspan",
     "aria-label", "aria-live", "aria-current", "autocomplete", "required", "maxlength", "minlength",
     "pattern", "accept", "disabled", "hidden", "readonly", "placeholder", "spellcheck", "autocapitalize",
-    "aria-describedby", "aria-invalid", "data-label"]);
+    "aria-describedby", "aria-invalid", "data-label", "tabindex", "checked"]);
 
 export function el(tag, { text, className, ...attributes } = {}, ...children) {
     const node = document.createElement(tag);
@@ -219,6 +223,16 @@ export function icon(name) {
     use.setAttribute("href", "/icons.svg#" + name);
     svg.append(use);
     return svg;
+}
+
+/** An image received from the API, as a data: address (the CSP allows data: images, not blob:). */
+export function dataUrl(blob) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error("unreadable image"));
+        reader.readAsDataURL(blob);
+    });
 }
 
 /** Puts an icon in front of the text of an element that has none yet (static buttons, links). */
