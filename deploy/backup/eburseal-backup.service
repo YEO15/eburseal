@@ -1,0 +1,21 @@
+# Task 23: one encrypted backup of EburSeal (database + keys). Started by eburseal-backup.timer.
+# Install: cp deploy/backup/eburseal-backup.{service,timer} /etc/systemd/system/
+#          systemctl daemon-reload && systemctl enable --now eburseal-backup.timer
+[Unit]
+Description=EburSeal encrypted backup (database and keys)
+After=postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=oneshot
+Environment=JBOSS_HOME=/opt/wildfly
+ExecStart=/opt/eburseal/deploy/backup/backup.sh /opt/eburseal/env/prod
+# Hardening: the backup only needs to read the sources and write its own directory.
+UMask=0077
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/var/backups/eburseal
+NoNewPrivileges=yes
+Nice=10
+IOSchedulingClass=idle
