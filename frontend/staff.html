@@ -22,8 +22,34 @@
 
     <!-- One section per view; staff.js shows the one allowed for the role (the server checks again). -->
     <section id="view-login" hidden>
-      <h2>Connexion</h2>
-      <div id="login-slot"></div>
+      <div class="auth-brand">
+        <a class="auth-logo" href="/"><img src="/icon-192.png" alt="" width="40" height="40"><span>EburSeal</span></a>
+        <div class="auth-pitch">
+          <h1>L'authenticité des diplômes, prouvée en quelques secondes.</h1>
+          <p>Émettez, protégez et faites vérifier vos diplômes en toute confiance.</p>
+        </div>
+      </div>
+      <div class="auth-panel">
+        <!-- No "name" attribute: even without JavaScript, the browser has nothing to submit. -->
+        <form id="login-form" novalidate>
+          <h2>Connexion</h2>
+          <p class="auth-sub">Accédez à votre espace.</p>
+          <label for="login-id">Identifiant</label>
+          <input id="login-id" type="text" autocomplete="username" maxlength="64" required
+                 spellcheck="false" autocapitalize="off">
+          <!-- The show / hide button sits next to the label, not inside the field: password
+               managers draw their own icon inside the field and would cover it. -->
+          <div class="field-head">
+            <label for="login-password">Mot de passe</label>
+            <button type="button" id="login-reveal" class="reveal" aria-pressed="false"
+                    aria-controls="login-password">Afficher</button>
+          </div>
+          <input id="login-password" type="password" autocomplete="current-password" maxlength="256" required>
+          <p id="login-message" role="status" aria-live="polite" hidden></p>
+          <button type="submit" id="login-submit">Se connecter</button>
+          <p class="auth-alt">Vous êtes un recruteur ? <a href="/">Vérifier un diplôme</a></p>
+        </form>
+      </div>
     </section>
 
     <section id="view-issuer" hidden>
@@ -43,7 +69,7 @@
 
     <section id="view-audit" hidden>
       <h2>Journal d'audit</h2>
-      <p>Vérifie que le journal d'audit n'a été ni modifié, ni tronqué (chaîne HMAC).</p>
+      <p>Contrôlez que l'historique des opérations n'a été ni modifié ni supprimé.</p>
       <button type="button" id="audit-check">Vérifier l'intégrité</button>
       <p id="audit-result" role="status" aria-live="polite" hidden></p>
     </section>
