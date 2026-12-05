@@ -8,7 +8,9 @@ Validé par OUATTARA (front, lot A) et YEO (moteur et routes, lot B). Toute modi
 - CORS : seul `https://www.eburseal.me` ; en-têtes exposés : `Location`, `Diploma-Id`, `Copy-Id`.
 - `holderId` (matricule) n'est **jamais stocké ni journalisé** : le serveur calcule
   `holderRef = HMAC-SHA256(clé plateforme, établissement || matricule normalisé)`
-  (normalisation : suppression des espaces et tirets, majuscules).
+  (normalisation : Unicode NFC, suppression des espaces, majuscules ; les tirets et autres
+  caractères sont conservés, car les retirer rendrait identiques deux matricules différents,
+  par exemple AB-12 et A-B12).
 - Empreinte (`Copy-Id`) : 64 bits aléatoires, 16 caractères hexadécimaux (SR-DIM-06).
 - Le diplôme scellé est un PDF reconstruit d'une page, image JPEG qualité 95 (≈ 2,5–3 Mo), avec fond de sécurité clair identique pour tous les établissements et QR code posé **avant** le scellement.
 
