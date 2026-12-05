@@ -38,6 +38,10 @@ esac
 
 JBOSS_HOME=${JBOSS_HOME:-/opt/wildfly}
 HERE=$(cd "$(dirname "$0")" && pwd)
+JBOSS_HOME=$(readlink -f "$JBOSS_HOME")
+# Leave the caller's directory once every path is absolute: helpers run as another account
+# (postgres, wildfly) cannot enter /home/ubuntu, and GNU find then fails silently.
+cd /
 [ -x "$JBOSS_HOME/bin/jboss-cli.sh" ] || die "WildFly not found in $JBOSS_HOME"
 command -v openssl >/dev/null || die "openssl is required"
 
@@ -45,7 +49,7 @@ owner=$(stat -c %U "$JBOSS_HOME/standalone")
 as_owner() {
     if [ "$(id -u)" -eq 0 ] && [ "$owner" != root ]; then runuser -u "$owner" -- "$@"; else "$@"; fi
 }
-cli() { as_owner "$JBOSS_HOME/bin/jboss-cli.sh" --connect "$@"; }
+cli() { as_owner "$JBOSS_HOME/bin/jboss-cli.sh" --connect --timeout=30000 "$@"; }
 
 # Private work area for the temporary CLI files holding secrets.
 work=$(as_owner mktemp -d)
