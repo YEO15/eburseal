@@ -18,6 +18,8 @@
 #     Existing keys are NEVER replaced: a new diploma key would make every issued diploma
 #     unverifiable (rotation = new kid + old public key in eburseal.diploma.previous).
 #     + eburseal.audit.key (${ENC::...}): HMAC key of the audit log (C1), also created once.
+#     + eburseal.keys.master (${ENC::...}): root of the institution keys (task 13): seals the
+#       keys stored in PostgreSQL and derives the platform keys. Created once, never replaced.
 #  4. optionally stores the keystore password as eburseal.tls.keystore.password (${ENC::...}),
 #     or the database password as eburseal.db.password (${ENC::...}).
 #
@@ -135,6 +137,16 @@ if has_property eburseal.audit.key; then
 else
     openssl rand 32 | b64url | add_encrypted_property eburseal.audit.key
     echo "eburseal.audit.key: CREATED (encrypted)"
+fi
+
+# Task 13: root of the institution keys. Created once, never replaced: a new one could no
+# longer open the keys already sealed in the database (every diploma would become unverifiable).
+echo "== Institution keys master"
+if has_property eburseal.keys.master; then
+    echo "eburseal.keys.master: kept"
+else
+    openssl rand 32 | b64url | add_encrypted_property eburseal.keys.master
+    echo "eburseal.keys.master: CREATED (encrypted) - it is in the nightly backup (task 23)"
 fi
 
 if [ "${1-}" = "--keystore-password-stdin" ]; then

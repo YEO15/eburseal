@@ -20,6 +20,7 @@
         <class>tn.supcom.eburseal.audit.AuditEvent</class>
         <class>tn.supcom.eburseal.persistence.AccountRecord</class>
         <class>tn.supcom.eburseal.persistence.InstitutionRecord</class>
+        <class>tn.supcom.eburseal.keys.InstitutionKeyRecord</class>
         <exclude-unlisted-classes>true</exclude-unlisted-classes>
         <properties>
             <property name="jakarta.persistence.schema-generation.database.action" value="none"/>
