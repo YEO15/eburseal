@@ -8,7 +8,7 @@ Validé par OUATTARA (front, lot A) et YEO (moteur et routes, lot B). Toute modi
 - CORS : seul `https://www.eburseal.me` ; en-têtes exposés : `Location`, `Diploma-Id`, `Copy-Id`.
 - `holderId` (matricule) n'est **jamais stocké ni journalisé** : le serveur calcule
   `holderRef = HMAC-SHA256(clé plateforme, établissement || matricule normalisé)`
-  (normalisation : Unicode NFC, suppression des espaces, majuscules ; les tirets et autres
+  (normalisation : Unicode NFKC, suppression des espaces, majuscules ; les tirets et autres
   caractères sont conservés, car les retirer rendrait identiques deux matricules différents,
   par exemple AB-12 et A-B12).
 - Empreinte (`Copy-Id`) : 64 bits aléatoires, 16 caractères hexadécimaux (SR-DIM-06).
