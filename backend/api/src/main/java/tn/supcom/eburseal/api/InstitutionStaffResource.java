@@ -59,8 +59,7 @@ public class InstitutionStaffResource {
                 .map(a -> Map.<String, Object>of("login", a.login(), "role", a.role(), "status", a.status()))
                 .toList();
         List<Map<String, Object>> invitations = staff.invitations().stream()
-                .map(i -> Map.<String, Object>of("login", i.login(), "role", i.role(), "expiresAt", i.expiresAt().toString()))
-                .toList();
+                .map(InstitutionStaffResource::invitation).toList();
         return Response.ok(Map.of("institutionId", institution.get(), "accounts", accounts, "invitations", invitations))
                 .cacheControl(PlatformResource.noStore()).build();
     }
@@ -89,6 +88,37 @@ public class InstitutionStaffResource {
         } catch (Onboarding.RefusedException e) {
             return refused(e, actor, login.get());
         }
+    }
+
+    /** A new link for an issuer's invitation, pending or expired (the old link stops working). */
+    @POST
+    @Path("/invitations/{login}/renew")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response renew(@PathParam("login") String rawLogin) {
+        Optional<String> institution = callerInstitution();
+        if (institution.isEmpty()) {
+            return problem(Response.Status.FORBIDDEN);
+        }
+        String actor = AuditLog.actorOf(http);
+        Optional<String> login = OnboardingRules.login(rawLogin);
+        if (login.isEmpty()) {
+            return notFound(actor);
+        }
+        try {
+            Onboarding.Activation a = onboarding.renewIssuerInvitation(institution.get(), login.get(), actor);
+            audit.record(AuditEventType.PRIVILEGE_CHANGE, AuditOutcome.SUCCESS, actor, a.login(), http);
+            return Response.status(Response.Status.CREATED)
+                    .entity(Map.of("login", a.login(), "token", a.token(), "expiresAt", a.expiresAt().toString()))
+                    .cacheControl(PlatformResource.noStore()).build();
+        } catch (Onboarding.RefusedException e) {
+            return refused(e, actor, login.get());
+        }
+    }
+
+    /** An invitation as listed: never its link, only who, which role, and how long it is valid. */
+    static Map<String, Object> invitation(Onboarding.PendingInvitation i) {
+        return Map.of("login", i.login(), "role", i.role(), "expiresAt", i.expiresAt().toString(),
+                "expired", i.expired(), "secondsLeft", i.secondsLeft());
     }
 
     /** Withdraws a link not used yet. */

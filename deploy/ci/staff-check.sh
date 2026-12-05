@@ -4,8 +4,8 @@
 #
 # Usage: API=... PASSWORD=... PGHOST=... PGUSER=... PGPASSWORD=... [INSECURE=1] deploy/ci/staff-check.sh
 #   Account expected (CI): ci-admin (ADMINISTRATEUR) with $PASSWORD. Two institutions are
-#   created through the API (task 15). Costs 1 refused login, 1 revoked-token use and 3
-#   cross-institution attempts: run it before the restart, below the detector's thresholds.
+#   created through the API (task 15). Costs 1 refused login, 1 revoked-token use, 4
+#   cross-institution attempts and 3 rejected links: run it before the restart, below the detector's thresholds.
 set -uo pipefail
 
 : "${API:?API base URL required}"
@@ -113,6 +113,31 @@ call DELETE "/institution/staff/invitations/wrong.$A" "" "$ADMIN_A"
 expect "A withdraws its link" 204 "$STATUS"
 expect "withdrawn link no longer works" 404 "$(activate "$LINK2" "$PW")"
 
+echo "== Life of an invitation: new link, expiry, renewal, clean-up"
+call POST /institution/staff/invitations "{\"login\":\"late.$A\"}" "$ADMIN_A"
+OLD=$(field token <<<"$OUT")
+call POST "/institution/staff/invitations/late.$A/renew" "" "$ADMIN_A"
+expect "new link for a pending invitation" 201 "$STATUS"
+NEW=$(field token <<<"$OUT")
+expect "the old link stops working at once" 404 "$(activate "$OLD" "$PW")"
+call POST "/institution/staff/invitations/late.$A/renew" "" "$ADMIN_B"
+expect "B renews an invitation of A" 404 "$STATUS"
+# Time travel (database owner): the invitation expired an hour ago.
+sql "UPDATE account_activation SET created_at = now() - interval '3 days', expires_at = now() - interval '1 hour' WHERE login = 'late.$A'"
+call GET /institution/staff "" "$ADMIN_A"
+python3 -c 'import json,sys; d=json.load(sys.stdin); i=[x for x in d["invitations"] if x["login"]==sys.argv[1]]
+sys.exit(0 if len(i)==1 and i[0]["expired"] is True and i[0]["secondsLeft"]==0 else 1)' "late.$A" <<<"$OUT" \
+    && pass "expired invitation still listed, marked expired" || fail "expired invitation not marked"
+expect "expired link refused" 404 "$(activate "$NEW" "$PW")"
+call POST "/institution/staff/invitations/late.$A/renew" "" "$ADMIN_A"
+expect "expired invitation sent again" 201 "$STATUS"
+expect "renewed link works" 201 "$(activate "$(field token <<<"$OUT")" "$PW")"
+call POST /institution/staff/invitations "{\"login\":\"old.$A\"}" "$ADMIN_A"
+sql "UPDATE account_activation SET created_at = now() - interval '40 days', expires_at = now() - interval '35 days' WHERE login = 'old.$A'"
+call GET /institution/staff "" "$ADMIN_A"
+[ "$(sql "SELECT count(*) FROM account_activation WHERE login = 'old.$A'")" = 0 ] \
+    && pass "invitation expired for more than 30 days deleted" || fail "old invitation kept"
+
 echo "== Suspension of the institution cuts its administrator too"
 call POST "/platform/institutions/$A/status" '{"status":"SUSPENDED"}' "$PLATFORM"
 call GET /institution/staff "" "$ADMIN_A"
@@ -121,9 +146,9 @@ call POST "/platform/institutions/$A/status" '{"status":"ACTIVE"}' "$PLATFORM"
 
 echo "== Audit"
 n=$(sql "SELECT count(*) FROM audit_event WHERE event_type = 'PRIVILEGE_CHANGE' AND outcome = 'SUCCESS' AND actor = 'dir.$A' AND target NOT LIKE 'inst:%'")
-expect "invitations, disabling, re-enabling, withdrawal audited (actor dir.$A)" 5 "$n"
+expect "invitations, renewals, disabling, re-enabling, withdrawal audited (actor dir.$A)" 9 "$n"
 n=$(sql "SELECT count(*) FROM audit_event WHERE event_type = 'ACCESS_DENIED' AND actor = 'dir.$B'")
-expect "cross-institution attempts audited (actor dir.$B)" 3 "$n"
+expect "cross-institution attempts audited (actor dir.$B)" 4 "$n"
 
 echo
 if [ "$failures" -eq 0 ]; then echo "All staff checks passed."; else echo "$failures check(s) failed."; exit 1; fi

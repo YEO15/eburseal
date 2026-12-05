@@ -54,7 +54,9 @@ public class Onboarding {
     public record Created(String institutionId, String kid, Activation activation) {
     }
 
-    public record Listed(String institutionId, String name, String status, String kid) {
+    /** pendingAdmins: administrator links handed out and not used yet (they can be withdrawn). */
+    public record Listed(String institutionId, String name, String status, String kid,
+                         List<PendingInvitation> pendingAdmins) {
     }
 
     /** The account created by an activation (for the audit log). */
@@ -70,12 +72,24 @@ public class Onboarding {
     @Inject
     AuthKeys auth;
 
+    @Transactional
     public List<Listed> list() {
+        Instant now = Instant.now();
+        purgeExpired(now);
+        java.util.Map<String, List<PendingInvitation>> pending = em.createQuery(
+                        "SELECT a FROM ActivationRecord a WHERE a.role = :r ORDER BY a.login", ActivationRecord.class)
+                .setParameter("r", Roles.INSTITUTION_ADMIN)
+                .setMaxResults(1000)
+                .getResultList().stream()
+                .collect(java.util.stream.Collectors.groupingBy(ActivationRecord::institutionId,
+                        java.util.stream.Collectors.mapping(a -> PendingInvitation.of(a, now),
+                                java.util.stream.Collectors.toList())));
         return em.createQuery("SELECT i FROM InstitutionRecord i ORDER BY i.institutionId", InstitutionRecord.class)
                 .setMaxResults(500)
                 .getResultList().stream()
                 .map(i -> new Listed(i.institutionId(), i.name(), i.status(),
-                        keys.activeKid(i.institutionId()).orElse(null)))
+                        keys.activeKid(i.institutionId()).orElse(null),
+                        pending.getOrDefault(i.institutionId(), List.of())))
                 .toList();
     }
 
@@ -155,14 +169,32 @@ public class Onboarding {
     public record StaffMember(String login, String role, String status) {
     }
 
-    /** Task 16: a link handed out and not used yet. */
-    public record PendingInvitation(String login, String role, Instant expiresAt) {
+    /**
+     * A link handed out and not used yet, expired or not. secondsLeft is computed by the server
+     * (0 once expired): the page does not depend on the clock of the user's computer.
+     */
+    public record PendingInvitation(String login, String role, Instant expiresAt, boolean expired, long secondsLeft) {
+        static PendingInvitation of(ActivationRecord a, Instant now) {
+            long left = Math.max(0, java.time.Duration.between(now, a.expiresAt()).toSeconds());
+            return new PendingInvitation(a.login(), a.role(), a.expiresAt(), !a.expiresAt().isAfter(now), left);
+        }
     }
 
     public record Staff(List<StaffMember> accounts, List<PendingInvitation> invitations) {
     }
 
-    /** Task 16: the accounts and pending links of ONE institution, the caller's own. */
+    /**
+     * Expired links are kept EXPIRED_KEPT (30 days), so that an administrator sees who never activated
+     * his account, then deleted here (no scheduled job to run on the server).
+     */
+    private void purgeExpired(Instant now) {
+        em.createQuery("DELETE FROM ActivationRecord a WHERE a.expiresAt < :limit")
+                .setParameter("limit", now.minus(OnboardingRules.EXPIRED_KEPT))
+                .executeUpdate();
+    }
+
+    /** Task 16: the accounts and links (pending or expired) of ONE institution, the caller's own. */
+    @Transactional
     public Staff staff(String institutionId) {
         List<StaffMember> accounts = em.createQuery(
                         "SELECT a FROM AccountRecord a WHERE a.institutionId = :i ORDER BY a.login", AccountRecord.class)
@@ -172,13 +204,13 @@ public class Onboarding {
                 .map(a -> new StaffMember(a.login(), a.role(), a.status()))
                 .toList();
         Instant now = Instant.now();
+        purgeExpired(now);
         List<PendingInvitation> invitations = em.createQuery(
                         "SELECT a FROM ActivationRecord a WHERE a.institutionId = :i ORDER BY a.login", ActivationRecord.class)
                 .setParameter("i", institutionId)
                 .setMaxResults(1000)
                 .getResultList().stream()
-                .filter(a -> a.expiresAt().isAfter(now))
-                .map(a -> new PendingInvitation(a.login(), a.role(), a.expiresAt()))
+                .map(a -> PendingInvitation.of(a, now))
                 .toList();
         return new Staff(accounts, invitations);
     }
@@ -209,14 +241,46 @@ public class Onboarding {
         return true;
     }
 
-    /** Task 16: withdraws a link not used yet (sent to the wrong person, for instance). */
+    /** Task 16: withdraws an issuer's link not used yet (sent to the wrong person, for instance). */
     @Transactional(rollbackOn = RefusedException.class)
     public void cancelIssuerInvitation(String institutionId, String login) throws RefusedException {
+        cancelInvitation(institutionId, login, Roles.ISSUER);
+    }
+
+    /** Task 15: the platform administrator withdraws an institution administrator's link. */
+    @Transactional(rollbackOn = RefusedException.class)
+    public void cancelAdminInvitation(String institutionId, String login) throws RefusedException {
+        cancelInvitation(institutionId, login, Roles.INSTITUTION_ADMIN);
+    }
+
+    /**
+     * A new link for an invitation of this institution, pending or expired, in ONE transaction:
+     * the old link is deleted, so two valid links never exist for the same person.
+     */
+    @Transactional(rollbackOn = RefusedException.class)
+    public Activation renewIssuerInvitation(String institutionId, String login, String createdBy) throws RefusedException {
+        requireActive(institutionId);
+        cancelInvitation(institutionId, login, Roles.ISSUER);
+        em.flush();
+        return newActivation(login, Roles.ISSUER, institutionId, createdBy);
+    }
+
+    /** Same, for an institution administrator's link (platform administrator). */
+    @Transactional(rollbackOn = RefusedException.class)
+    public Activation renewAdminInvitation(String institutionId, String login, String createdBy) throws RefusedException {
+        requireActive(institutionId);
+        cancelInvitation(institutionId, login, Roles.INSTITUTION_ADMIN);
+        em.flush();
+        return newActivation(login, Roles.INSTITUTION_ADMIN, institutionId, createdBy);
+    }
+
+    /** Only a link of this institution AND of this role: anything else is NOT_FOUND. */
+    private void cancelInvitation(String institutionId, String login, String role) throws RefusedException {
         int deleted = em.createQuery("DELETE FROM ActivationRecord a WHERE a.login = :l"
                         + " AND a.institutionId = :i AND a.role = :r")
                 .setParameter("l", login)
                 .setParameter("i", institutionId)
-                .setParameter("r", Roles.ISSUER)
+                .setParameter("r", role)
                 .executeUpdate();
         if (deleted != 1) {
             throw new RefusedException(Refusal.NOT_FOUND);

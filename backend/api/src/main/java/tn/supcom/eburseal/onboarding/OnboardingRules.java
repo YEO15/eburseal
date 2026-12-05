@@ -20,6 +20,9 @@ public final class OnboardingRules {
     /** An activation link is valid 72 hours (the database caps it at 7 days). */
     public static final Duration ACTIVATION_TTL = Duration.ofHours(72);
 
+    /** An expired link stays visible (marked expired) this long, then is deleted. */
+    public static final Duration EXPIRED_KEPT = Duration.ofDays(30);
+
     private static final Pattern INSTITUTION_ID = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])");
     /** Letters of any language, digits, and the punctuation found in real institution names. */
     private static final Pattern NAME = Pattern.compile("[\\p{L}\\p{M}\\p{N}][\\p{L}\\p{M}\\p{N} .,'’&()/-]{0,118}[\\p{L}\\p{M}\\p{N}.)]");

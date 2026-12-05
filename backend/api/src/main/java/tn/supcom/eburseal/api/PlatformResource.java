@@ -4,6 +4,7 @@ import jakarta.annotation.security.RolesAllowed;
 import jakarta.inject.Inject;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
@@ -57,6 +58,7 @@ public class PlatformResource {
             if (i.kid() != null) {
                 row.put("kid", i.kid());
             }
+            row.put("pendingAdmins", i.pendingAdmins().stream().map(InstitutionStaffResource::invitation).toList());
             return row;
         }).toList();
         return Response.ok(Map.of("institutions", institutions)).cacheControl(noStore()).build();
@@ -126,6 +128,46 @@ public class PlatformResource {
             Onboarding.Activation activation = onboarding.inviteAdmin(id.get(), login.get(), actor);
             audit.record(AuditEventType.PRIVILEGE_CHANGE, AuditOutcome.SUCCESS, actor, target(id.get()), http);
             return Response.status(Response.Status.CREATED).entity(activation(activation)).cacheControl(noStore()).build();
+        } catch (Onboarding.RefusedException e) {
+            return refused(e, actor, id.get());
+        }
+    }
+
+    /** Withdraws an administrator's link not used yet (sent to the wrong person, for instance). */
+    @DELETE
+    @Path("/{id}/invitations/{login}")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response cancelInvitation(@PathParam("id") String rawId, @PathParam("login") String rawLogin) {
+        Optional<String> id = OnboardingRules.institutionId(rawId);
+        Optional<String> login = OnboardingRules.login(rawLogin);
+        if (id.isEmpty() || login.isEmpty()) {
+            return problem(Response.Status.NOT_FOUND);
+        }
+        String actor = AuditLog.actorOf(http);
+        try {
+            onboarding.cancelAdminInvitation(id.get(), login.get());
+            audit.record(AuditEventType.PRIVILEGE_CHANGE, AuditOutcome.SUCCESS, actor, login.get(), http);
+            return Response.noContent().build();
+        } catch (Onboarding.RefusedException e) {
+            return refused(e, actor, id.get());
+        }
+    }
+
+    /** A new link for an administrator's invitation, pending or expired (the old link stops working). */
+    @POST
+    @Path("/{id}/invitations/{login}/renew")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response renewInvitation(@PathParam("id") String rawId, @PathParam("login") String rawLogin) {
+        Optional<String> id = OnboardingRules.institutionId(rawId);
+        Optional<String> login = OnboardingRules.login(rawLogin);
+        if (id.isEmpty() || login.isEmpty()) {
+            return problem(Response.Status.NOT_FOUND);
+        }
+        String actor = AuditLog.actorOf(http);
+        try {
+            Onboarding.Activation a = onboarding.renewAdminInvitation(id.get(), login.get(), actor);
+            audit.record(AuditEventType.PRIVILEGE_CHANGE, AuditOutcome.SUCCESS, actor, login.get(), http);
+            return Response.status(Response.Status.CREATED).entity(activation(a)).cacheControl(noStore()).build();
         } catch (Onboarding.RefusedException e) {
             return refused(e, actor, id.get());
         }

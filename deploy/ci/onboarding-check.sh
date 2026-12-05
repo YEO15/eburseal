@@ -5,7 +5,7 @@
 #
 # Usage: API=... PASSWORD=... PGHOST=... PGUSER=... PGPASSWORD=... [INSECURE=1] deploy/ci/onboarding-check.sh
 #   Accounts expected (CI): ci-admin (ADMINISTRATEUR), ci-auditor (AUDITEUR), both with $PASSWORD.
-#   Costs 1 refused login and 2 rejected tokens: run it before the restart that empties the
+#   Costs 1 refused login and 3 rejected tokens: run it before the restart that empties the
 #   in-memory login throttle, and far below the intrusion detector's thresholds.
 set -uo pipefail
 
@@ -97,12 +97,36 @@ expect "no new administrator while suspended" 409 "$STATUS"
 call POST "/platform/institutions/$ID/status" '{"status":"ACTIVE"}' "$ADMIN"
 expect "reactivation" 200 "$STATUS"
 expect "staff logs in again" 200 "$(login_status "$ADMIN_LOGIN" "$NEW_PASSWORD")"
+
+echo "== A link sent to the wrong person can be withdrawn"
+call POST "/platform/institutions/$ID/admins" "{\"login\":\"second.$ID\"}" "$ADMIN"
+expect "second administrator invited" 201 "$STATUS"
+LINK2=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' <<<"$OUT")
+call GET /platform/institutions "" "$ADMIN"
+python3 -c 'import json,sys; d=json.load(sys.stdin); i=[x for x in d["institutions"] if x["institutionId"]==sys.argv[1]][0]
+sys.exit(0 if [p["login"] for p in i["pendingAdmins"]]==["second."+sys.argv[1]] and "token" not in json.dumps(d) else 1)' "$ID" <<<"$OUT" \
+    && pass "pending invitation listed, never its link" || fail "pending invitation not listed as expected"
+call POST "/platform/institutions/$ID/invitations/second.$ID/renew" "" "$ADMIN"
+expect "new link for a pending administrator invitation" 201 "$STATUS"
+OLD2=$LINK2
+LINK2=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])' <<<"$OUT")
+[ "$OLD2" != "$LINK2" ] && pass "a different link" || fail "same link"
+call DELETE "/platform/institutions/$ID/invitations/second.$ID" "" "$AUDITOR"
+expect "withdrawal by an auditor" 403 "$STATUS"
+call DELETE "/platform/institutions/$ID/invitations/second.$ID" "" "$ADMIN"
+expect "withdrawal by the platform administrator" 204 "$STATUS"
+call POST /activation "{\"token\":\"$LINK2\",\"password\":\"$(sha3 x)\"}" ""
+expect "withdrawn link no longer works" 404 "$STATUS"
+call DELETE "/platform/institutions/$ID/invitations/second.$ID" "" "$ADMIN"
+expect "withdrawing twice" 404 "$STATUS"
 call POST "/platform/institutions/unknown-$ID/status" '{"status":"ACTIVE"}' "$ADMIN"
 expect "unknown institution" 404 "$STATUS"
 
 echo "== Every change is in the audit log"
 n=$(sql "SELECT count(*) FROM audit_event WHERE event_type = 'PRIVILEGE_CHANGE' AND outcome = 'SUCCESS' AND target = 'inst:$ID'")
-expect "creation, activation, suspension, reactivation audited" 4 "$n"
+expect "creation, activation, suspension, reactivation, new administrator audited" 5 "$n"
+n=$(sql "SELECT count(*) FROM audit_event WHERE event_type = 'PRIVILEGE_CHANGE' AND outcome = 'SUCCESS' AND target = 'second.$ID'")
+expect "renewal and withdrawal audited" 2 "$n"
 
 echo
 if [ "$failures" -eq 0 ]; then echo "All onboarding checks passed."; else echo "$failures check(s) failed."; exit 1; fi
