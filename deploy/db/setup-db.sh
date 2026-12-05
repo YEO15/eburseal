@@ -10,7 +10,7 @@
 # What it does:
 #  1. installs PostgreSQL (Ubuntu package: security updates by unattended-upgrades) and
 #     checks it listens on localhost only (never reachable from the Internet);
-#  2. creates the database "eburseal" and applies schema.sql + audit.sql + history.sql ONCE, as the owner;
+#  2. creates the database "eburseal" and applies schema.sql + audit.sql + history.sql + accounts.sql ONCE, as the owner;
 #  3. least privilege: nobody but eburseal_app may connect, nobody may create objects;
 #  4. password of eburseal_app, first time (or on rotation): 32 random bytes, stored
 #       - in PostgreSQL as a SCRAM-SHA-256 verifier computed HERE: the clear password is
@@ -76,6 +76,10 @@ fi
 if [ "$(pg -d "$DB" -c "SELECT to_regclass('public.revinfo') IS NOT NULL")" != t ]; then
     pg -d "$DB" -f - < "$REPO/deploy/db/history.sql"
     echo "history.sql applied"
+fi
+if [ "$(pg -d "$DB" -c "SELECT to_regclass('public.account') IS NOT NULL")" != t ]; then
+    pg -d "$DB" -f - < "$REPO/deploy/db/accounts.sql"
+    echo "accounts.sql applied (task 14): import the accounts with deploy/db/import-accounts.sh"
 fi
 
 step "3. Least privilege"
