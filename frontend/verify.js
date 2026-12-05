@@ -216,7 +216,7 @@ function readDiploma(raw) {
     }
     const institution = text(raw.institution, 200);
     const title = text(raw.title, 200);
-    const year = Number.isInteger(raw.year) && raw.year >= 1900 && raw.year <= 2200 ? raw.year : null;
+    const year = Number.isInteger(raw.year) && raw.year >= 1950 && raw.year <= 2100 ? raw.year : null;
     return institution && title ? { institution, title, year } : null;
 }
 
