@@ -1,11 +1,11 @@
-# Contrat des routes du moteur (lot B) — v4 du 05/12/2026
+# Contrat des routes du moteur (lot B) — v5 du 05/12/2026
 
 Validé par OUATTARA (front, lot A) et YEO (moteur et routes, lot B). Toute modification passe par une PR relue par l'autre.
 
 ## Règles communes
 - Erreurs : `application/problem+json` générique (C2), jamais de détail interne.
 - `503` + `Retry-After` si le moteur est occupé (tâche 27) ; `429` si une limite de débit est dépassée.
-- CORS : seul `https://www.eburseal.me` ; en-têtes exposés : `Location`, `Diploma-Id`, `Copy-Id`.
+- CORS : origines `https://www.eburseal.me` et `https://eburseal.me` (règle de la tâche 17) ; en-têtes exposés : `Location`, `Diploma-Id`, `Copy-Id`.
 - `holderId` (matricule) n'est **jamais stocké ni journalisé** : le serveur calcule
   `holderRef = HMAC-SHA256(clé plateforme, établissement || matricule normalisé)`
   (normalisation : Unicode NFKC, suppression des espaces, majuscules ; les tirets et autres
@@ -18,13 +18,17 @@ Validé par OUATTARA (front, lot A) et YEO (moteur et routes, lot B). Toute modi
 ## 1. Émettre — `POST /api/diplomas` (ISSUER ; établissement = celui du jeton)
 Requête `application/json` (plus de fichier par diplôme : la plateforme remplit le **modèle** de l'établissement, tâche 21) :
 ```json
-{"name":"Awa Koné","title":"Licence en Informatique","mention":"Très bien","issuedOn":"2026-07-15","holderId":"ETU-2026-0001"}
+{"name":"Awa Koné","title":"Licence en Informatique","mention":"Très bien","year":2026,"issuedOn":"2026-07-15","holderId":"ETU-2026-0001"}
 ```
-`mention` et `holderId` facultatifs.
+Seul `mention` est facultatif.
+- `year` : année de la promotion, entier de 1950 à 2100. C'est elle qui est signée, pas l'année de `issuedOn` (une promotion peut être délivrée l'année suivante).
+- `issuedOn` : date ISO `AAAA-MM-JJ`, imprimée seulement.
+- `holderId` : obligatoire (sans lui, pas de `holderRef` : ni diplôme signé, ni recherche par matricule, ni détection des doublons) ; 1 à 64 caractères après normalisation.
+- `name`, `title`, `mention` : mêmes règles que `DiplomaText` (tâche 21) ; `400` si un caractère ne peut pas être dessiné par la police, ou si le texte est trop long même réduit. `title` doit en plus respecter la règle du diplôme signé (lettres, chiffres, espace et `. , ' ( ) -`, 120 caractères au plus).
 Le serveur : compose la page (modèle + fond de sécurité), pose le QR code, scelle (sceau, filigrane, empreinte), renvoie le PDF.
 
 Réponse `201`, `application/pdf` (le diplôme scellé), en-têtes `Location: /api/diplomas/{diplomaId}`, `Diploma-Id`, `Copy-Id`.
-Erreurs : `400` (champ refusé), `403`, `409` (l'établissement n'a pas encore de modèle), `503`.
+Erreurs : `400` (champ refusé), `403`, `409` (l'établissement n'a pas encore de modèle, **ou** même titulaire, même intitulé et même année déjà émis : demander une nouvelle copie, section 2), `503`.
 
 ## 2. Nouvelle copie — `POST /api/diplomas/{id}/copies` (ISSUER du même établissement, sans corps)
 Réponse `201`, `application/pdf` : même diplôme, **nouvelle empreinte** ; en-têtes `Copy-Id`, `Location`.
