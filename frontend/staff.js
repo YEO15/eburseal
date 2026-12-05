@@ -4,22 +4,30 @@
  * reload or a new tab asks to log in again (no storage of the token, see api.js).
  * The views only hide what a role cannot use: every call is authorized by the server.
  */
-import { api, currentUser, endSession, onSessionChange, say, startSession } from "./api.js";
+import { api, currentUser, endSession, icon, onSessionChange, say, startSession, withIcon } from "./api.js";
 import { sha3_224Hex } from "./sha3.js";
+import { hasActivation, showActivation, takeActivationToken } from "./activation.js";
+import { resetInstitutions, showInstitutions } from "./institutions.js";
+import { resetTeam, showTeam } from "./team.js";
 
 /** Views and the roles allowed to see them; the first allowed view is the role's home. */
 const VIEWS = {
     login: [],
+    activation: [],
     issuer: ["ISSUER"],
     institution: ["INSTITUTION_ADMIN"],
     admin: ["ADMINISTRATEUR"],
     audit: ["AUDITEUR"]
 };
-const LABELS = { issuer: "Diplômes", institution: "Émetteurs", admin: "Établissements", audit: "Audit" };
-const ROLE_NAMES = {
-    ISSUER: "émetteur", INSTITUTION_ADMIN: "responsable d'établissement",
-    ADMINISTRATEUR: "administrateur", AUDITEUR: "auditeur", UTILISATEUR: "utilisateur"
+const LABELS = { issuer: "Diplômes", institution: "Mon équipe", admin: "Établissements", audit: "Audit" };
+const NAV_ICONS = { issuer: "file-certificate", institution: "users", admin: "building", audit: "shield-check" };
+/** What happens when a view is shown (data loaded each time: always the current state). */
+const ON_SHOW = {
+    activation: () => showActivation(activated),
+    admin: () => showInstitutions(notice),
+    institution: () => showTeam(notice)
 };
+let shownView = null;
 
 const nav = document.getElementById("nav");
 const whoami = document.getElementById("whoami");
@@ -37,8 +45,10 @@ function homeOf(user) {
 /** Shows the view named in the address, or the right one if it is not allowed. */
 function route() {
     const user = currentUser();
-    const wanted = location.hash.replace(/^#\//, "");
-    const view = user === null ? "login" : (allowed(wanted, user) ? wanted : homeOf(user));
+    const wanted = location.hash.replace(/^#\//, "").replace(/\?.*$/, "");
+    // An invitation link opens its page even if someone is already logged in on this tab.
+    const view = wanted === "activation" && hasActivation() ? "activation"
+        : user === null ? "login" : (allowed(wanted, user) ? wanted : homeOf(user));
     if (location.hash !== "#/" + view) {
         history.replaceState(null, "", "#/" + view);
     }
@@ -53,12 +63,27 @@ function route() {
             link.removeAttribute("aria-current");
         }
     }
-    if (user === null) {
+    if (view === "login") {
         loginId.focus();
     }
     if (user !== null && view === "login") {
         say(notice, "Aucun espace n'est disponible pour ce compte.", "error");
     }
+    if (view !== shownView) {
+        shownView = view;
+        if (ON_SHOW[view]) {
+            ON_SHOW[view]();
+        }
+    }
+}
+
+/** The account was just created from an invitation link: on to the login, identifier filled in. */
+function activated(login) {
+    loginId.value = login;
+    history.replaceState(null, "", "#/login");
+    route();
+    say(notice, "Compte activé. Connectez-vous avec votre nouveau mot de passe.", "ok");
+    loginPassword.focus();
 }
 
 function renderHeader(user) {
@@ -67,13 +92,12 @@ function renderHeader(user) {
         for (const view of Object.keys(VIEWS).filter((v) => allowed(v, user))) {
             const link = document.createElement("a");
             link.href = "#/" + view;
-            link.textContent = LABELS[view];
+            link.append(icon(NAV_ICONS[view]), LABELS[view]);
             nav.append(link);
         }
-        whoami.textContent = user.subject + " (" + (ROLE_NAMES[user.role] || user.role)
-            + (user.institution ? ", " + user.institution : "") + ")";
+        whoami.replaceChildren(icon("user-circle"), user.subject);
     } else {
-        whoami.textContent = "";
+        whoami.replaceChildren();
     }
     nav.hidden = user === null;
     whoami.hidden = user === null;
@@ -81,6 +105,11 @@ function renderHeader(user) {
 }
 
 onSessionChange((user, reason) => {
+    if (user === null) {
+        resetInstitutions();                        // nothing of the previous session stays on screen
+        resetTeam();
+    }
+    shownView = null;                               // the new session reloads its view
     renderHeader(user);
     if (reason === "expired") {
         say(notice, "Session expirée : reconnectez-vous.", "info");
@@ -92,8 +121,12 @@ onSessionChange((user, reason) => {
     route();
 });
 
+withIcon(logout, "logout");
 logout.addEventListener("click", () => endSession("logout"));
-window.addEventListener("hashchange", route);
+window.addEventListener("hashchange", () => {
+    takeActivationToken();                          // a link pasted into an open tab
+    route();
+});
 
 // --- Login (task 18) -------------------------------------------------------------------------
 const LOGIN = /^[A-Za-z0-9._@-]{1,64}$/;          // same rule as the server
@@ -168,5 +201,6 @@ auditButton.addEventListener("click", async () => {
     auditButton.disabled = false;
 });
 
+takeActivationToken();
 renderHeader(null);
 route();
