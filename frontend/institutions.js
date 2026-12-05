@@ -2,8 +2,9 @@
  * Task 19: institutions, for the platform administrator (API: /platform/institutions, task 15).
  * The checks below only help the user: the server applies the same rules, and more.
  */
-import { api, el, say, withIcon } from "./api.js";
-import { action, ask, clearLink, emptyState, pill, searchFor, showLink, table } from "./ui.js";
+import { api, el, icon, say, withIcon } from "./api.js";
+import { action, ask, clearLink, emptyState, expiredBanner, invitationState, pill, searchFor, showLink, table }
+    from "./ui.js";
 
 const ID = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])$/;
 const NAME = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .,'’&()/-]{0,118}[\p{L}\p{M}\p{N}.)]$/u;
@@ -60,11 +61,51 @@ function render(institutions) {
         return;
     }
     const list = table(["Établissement", "Identifiant", "État"], institutions.map((i) => ({
-        cells: [String(i.name), el("span", { className: "muted", text: String(i.institutionId) }), pill(i.status)],
+        cells: [String(i.name), el("span", { className: "muted", text: String(i.institutionId) }), stateOf(i)],
         actions: actionsFor(i),
         search: i.name + " " + i.institutionId
     })));
-    content.replaceChildren(searchFor(list, "Rechercher un établissement"), list);
+    list.classList.add("institutions");
+    const expired = institutions.flatMap(pendingOf).filter((p) => invitationState(p).expired).length;
+    content.replaceChildren(
+        expiredBanner(expired, () => list.querySelector(".pending.expired button")?.focus()),
+        searchFor(list, "Rechercher un établissement"), list);
+}
+
+function pendingOf(institution) {
+    return Array.isArray(institution.pendingAdmins) ? institution.pendingAdmins : [];
+}
+
+/**
+ * The institution's state, then each administrator link not used yet: who, until when, and a
+ * compact button to withdraw it (next to the invitation it concerns, not among the row's actions).
+ */
+function stateOf(institution) {
+    const name = String(institution.name);
+    const id = String(institution.institutionId);
+    return el("div", { className: "state" }, pill(institution.status),
+        ...pendingOf(institution).map((p) => {
+            const login = String(p.login);
+            const state = invitationState(p);
+            const renew = linkButton(state.expired ? "Renvoyer" : "Nouveau lien",
+                (state.expired ? "Renvoyer" : "Nouveau lien pour") + " l'invitation de " + login,
+                () => renewInvitation(id, name, login, state.expired));
+            const withdraw = linkButton("Retirer", "Retirer l'invitation de " + login,
+                () => cancelInvitation(id, name, login, state.expired));
+            // A suspended institution gets no new link (the server refuses it too).
+            const actions = institution.status === "ACTIVE" ? [renew, withdraw] : [withdraw];
+            return el("div", { className: "pending " + state.status.toLowerCase() },
+                el("div", { className: "pending-who" }, icon(state.expired ? "clock" : "hourglass"),
+                    el("span", { text: (state.expired ? "Expirée : " : "En attente : ") + login })),
+                el("div", { className: "pending-until", text: state.detail }),
+                el("div", { className: "pending-actions" }, ...actions));
+        }));
+}
+
+function linkButton(text, label, onClick) {
+    const button = el("button", { type: "button", className: "link-button", "aria-label": label }, text);
+    button.addEventListener("click", onClick);
+    return button;
 }
 
 function actionsFor(institution) {
@@ -172,10 +213,65 @@ async function inviteAdmin(id, name) {
     if (answer.ok && answer.data) {
         say(notice, "");                       // an earlier error no longer applies
         showLink(linkSlot, answer.data);
+        load();
     } else if (answer.status === 409) {
         say(notice, "Cet identifiant est déjà utilisé, ou une invitation est déjà en cours pour lui.", "error");
     } else if (answer.status === 400) {
         say(notice, "Cet identifiant n'est pas accepté : choisissez-en un autre.", "error");
+    } else if (answer.status !== 401) {
+        say(notice, answer.message, "error");
+    }
+}
+
+async function renewInvitation(id, name, login, expired) {
+    if (!expired) {
+        const confirmed = await ask({
+            title: "Créer un nouveau lien pour " + login + " ?",
+            text: "Le lien envoyé précédemment pour devenir responsable de " + name
+                + " ne fonctionnera plus. Utile si la personne l'a perdu.",
+            confirm: "Créer un nouveau lien"
+        });
+        if (confirmed === null) {
+            return;
+        }
+    }
+    const answer = await api("/platform/institutions/" + encodeURIComponent(id) + "/invitations/"
+        + encodeURIComponent(login) + "/renew", { method: "POST" });
+    if (answer.ok && answer.data) {
+        say(notice, "");
+        showLink(linkSlot, answer.data);
+        load();
+    } else if (answer.status === 409) {
+        say(notice, "Impossible : l'établissement est suspendu, ou la personne a déjà activé son compte.", "error");
+        load();
+    } else if (answer.status !== 401) {
+        say(notice, answer.message, "error");
+        load();
+    }
+}
+
+async function cancelInvitation(id, name, login, expired) {
+    const confirmed = await ask(expired ? {
+        title: "Retirer l'invitation de " + login + " ?",
+        text: "Elle a expiré sans être utilisée. Elle disparaîtra de la liste.",
+        confirm: "Retirer"
+    } : {
+        title: "Retirer l'invitation de " + login + " ?",
+        text: "Le lien envoyé pour devenir responsable de " + name + " ne fonctionnera plus. "
+            + "Vous pourrez en créer un nouveau.",
+        confirm: "Retirer l'invitation",
+        cancel: "Garder l'invitation",
+        danger: true
+    });
+    if (confirmed === null) {
+        return;
+    }
+    const answer = await api("/platform/institutions/" + encodeURIComponent(id) + "/invitations/"
+        + encodeURIComponent(login), { method: "DELETE" });
+    if (answer.ok) {
+        clearLink(linkSlot);
+        say(notice, "L'invitation de " + login + " a été retirée.", "ok");
+        load();
     } else if (answer.status !== 401) {
         say(notice, answer.message, "error");
     }

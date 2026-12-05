@@ -133,8 +133,45 @@ const PILLS = {
     ACTIVE: ["ok", "circle-check", "Actif"],
     SUSPENDED: ["off", "player-pause", "Suspendu"],
     DISABLED: ["off", "ban", "Désactivé"],
-    PENDING: ["wait", "hourglass", "Invitation en attente"]
+    PENDING: ["wait", "hourglass", "Invitation en attente"],
+    SOON: ["soon", "clock", "Expire bientôt"],
+    EXPIRED: ["exp", "clock", "Expirée"]
 };
+
+const DAY = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" });
+
+/**
+ * Where an invitation stands, from the server's own count (secondsLeft): the page does not
+ * depend on the clock of the user's computer. Returns { status, detail, expired }.
+ */
+export function invitationState(invitation) {
+    const left = Math.max(0, Math.floor(Number(invitation.secondsLeft) || 0));
+    if (invitation.expired === true || left === 0) {
+        const date = new Date(invitation.expiresAt);
+        return { status: "EXPIRED", expired: true,
+            detail: "Jamais utilisée" + (Number.isNaN(date.getTime()) ? "" : " · le " + DAY.format(date)) };
+    }
+    if (left < 3600) {
+        return { status: "SOON", expired: false, detail: "Plus que " + Math.ceil(left / 60) + " min" };
+    }
+    if (left < 86400) {
+        return { status: "SOON", expired: false, detail: "Plus que " + Math.ceil(left / 3600) + " h" };
+    }
+    const days = Math.floor(left / 86400);
+    return { status: "PENDING", expired: false, detail: "Expire dans " + days + (days > 1 ? " jours" : " jour") };
+}
+
+/** A warning above a list ("1 invitation a expiré..."), with a button that goes to the first one. */
+export function expiredBanner(count, goTo) {
+    if (count === 0) {
+        return document.createTextNode("");
+    }
+    const see = el("button", { type: "button", className: "small" }, "Voir");
+    see.addEventListener("click", goTo);
+    return el("div", { className: "banner", role: "status" }, icon("alert-triangle"),
+        el("span", { text: count > 1 ? count + " invitations ont expiré sans être utilisées."
+            : "1 invitation a expiré sans être utilisée." }), see);
+}
 
 /** A status as a pill: an icon AND a word, never the color alone (accessibility). */
 export function pill(status) {
