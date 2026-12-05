@@ -7,6 +7,7 @@ import jakarta.persistence.PersistenceContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.transaction.Transactional;
 import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -68,12 +69,19 @@ public class TemplateService {
 
     // ------------------------------------------------------------------ image work (BoundedImaging)
 
+    /**
+     * Long side of a stored background, at least: an A4 page at 300 dpi. The engine hides its
+     * layers in 8 x 8 blocks of the page; a smaller page would not hold them (task 8 bench: the
+     * seal alone needs an A4 page of at least 181 dpi, the watermark and fingerprint need more).
+     */
+    static final int MIN_LONG_SIDE = 3508;
+
     /** A validated upload (task 12) made into a stored background. A PDF is drawn at 300 dpi. */
     public static Prepared prepare(ValidatedUpload upload) {
-        BufferedImage page = switch (upload) {
+        BufferedImage page = printSize(switch (upload) {
             case ValidatedUpload.Image image -> rgb(image.pixels());
             case ValidatedUpload.Pdf pdf -> rasterize(pdf);
-        };
+        });
         byte[] png = png(page);
         return new Prepared(png, sha256(png), page.getWidth(), page.getHeight());
     }
@@ -161,6 +169,32 @@ public class TemplateService {
         } catch (IOException e) {
             throw new IllegalArgumentException("template PDF cannot be drawn", e);
         }
+    }
+
+    /**
+     * A background smaller than an A4 page at 300 dpi (a template saved as a 150 dpi image, an A5
+     * PDF) is enlarged to that size, in proportion, with bicubic interpolation; within the pixel
+     * budget of task 12. A larger one is kept as it is.
+     */
+    static BufferedImage printSize(BufferedImage page) {
+        int longSide = Math.max(page.getWidth(), page.getHeight());
+        if (longSide >= MIN_LONG_SIDE) {
+            return page;
+        }
+        double scale = Math.min((double) MIN_LONG_SIDE / longSide,
+                Math.sqrt((double) UploadLimits.MAX_PIXELS / ((double) page.getWidth() * page.getHeight())));
+        int width = (int) Math.round(page.getWidth() * scale);
+        int height = (int) Math.round(page.getHeight() * scale);
+        BufferedImage large = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = large.createGraphics();
+        try {
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+            g.drawImage(page, 0, 0, width, height, null);
+        } finally {
+            g.dispose();
+        }
+        return large;
     }
 
     private static BufferedImage rgb(BufferedImage image) {
