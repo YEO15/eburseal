@@ -6,10 +6,14 @@ import tn.supcom.eburseal.commun.IssuedDiploma;
 import java.util.Arrays;
 import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SealCodecTest {
+
+    private static final byte[] CHECK = new byte[NameZoneCheck.BYTES];
 
     static final IssuedDiploma DIPLOMA = new IssuedDiploma(
             "3f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b90", "supcom",
@@ -19,13 +23,13 @@ class SealCodecTest {
 
     @Test
     void roundTripGivesTheSameDiploma() {
-        assertEquals(Optional.of(DIPLOMA), SealCodec.decode(SealCodec.encode(DIPLOMA)));
+        assertEquals(Optional.of(DIPLOMA), SealCodec.decode(SealCodec.encode(DIPLOMA, CHECK)).map(SealCodec.Content::diploma));
     }
 
     /** Binary, not JSON: a usual diploma is about 200 bytes, the seal stays small. */
     @Test
     void aUsualDiplomaIsCompact() {
-        int size = SealCodec.encode(DIPLOMA).length;
+        int size = SealCodec.encode(DIPLOMA, CHECK).length;
         assertTrue(size < 220, size + " bytes");
     }
 
@@ -35,7 +39,7 @@ class SealCodecTest {
         IssuedDiploma accented = new IssuedDiploma(DIPLOMA.diplomaId(), DIPLOMA.institution(),
                 DIPLOMA.holderRef(), "Diplôme d'Ingénieur en Télécommunications", 2026, DIPLOMA.kid(),
                 DIPLOMA.signature());
-        assertEquals(Optional.of(accented), SealCodec.decode(SealCodec.encode(accented)));
+        assertEquals(Optional.of(accented), SealCodec.decode(SealCodec.encode(accented, CHECK)).map(SealCodec.Content::diploma));
     }
 
     /** The largest diploma the rules allow still fits in MAX_BYTES. */
@@ -43,15 +47,36 @@ class SealCodecTest {
     void theLargestDiplomaFits() {
         IssuedDiploma largest = new IssuedDiploma(DIPLOMA.diplomaId(), "a".repeat(40), DIPLOMA.holderRef(),
                 "\uD835\uDC00".repeat(120), 2100, "k".repeat(64), DIPLOMA.signature());
-        byte[] bytes = SealCodec.encode(largest);
+        byte[] bytes = SealCodec.encode(largest, CHECK);
         assertEquals(SealCodec.MAX_BYTES, bytes.length);
-        assertEquals(Optional.of(largest), SealCodec.decode(bytes));
+        assertEquals(Optional.of(largest), SealCodec.decode(bytes).map(SealCodec.Content::diploma));
+    }
+
+    /** The name check travels with the diploma; a seal without it, or with a short one, is refused. */
+    @Test
+    void theNameCheckTravelsWithTheDiploma() {
+        byte[] check = new byte[NameZoneCheck.BYTES];
+        Arrays.fill(check, (byte) 0x5A);
+        SealCodec.Content content = SealCodec.decode(SealCodec.encode(DIPLOMA, check)).orElseThrow();
+        assertEquals(DIPLOMA, content.diploma());
+        assertArrayEquals(check, content.nameCheck());
+        byte[] full = SealCodec.encode(DIPLOMA, check);
+        assertEquals(Optional.empty(), SealCodec.decode(Arrays.copyOf(full, full.length - NameZoneCheck.BYTES)));
+        assertThrows(IllegalArgumentException.class, () -> SealCodec.encode(DIPLOMA, new byte[3]));
+        assertThrows(IllegalArgumentException.class, () -> SealCodec.encode(DIPLOMA, null));
+    }
+
+    /** The name check does not grow the room reserved in the page (watermark and fingerprint keep theirs). */
+    @Test
+    void theLargestSealStillTakesFourCodewords() {
+        assertEquals(4, SealFrame.MAX_CODEWORDS);
+        assertEquals(48_960, SealLayer.RESERVED_BLOCKS);
     }
 
     /** Fail-closed: anything damaged gives empty, never an exception or a half-read diploma. */
     @Test
     void refusesDamagedBytes() {
-        byte[] good = SealCodec.encode(DIPLOMA);
+        byte[] good = SealCodec.encode(DIPLOMA, CHECK);
         assertEquals(Optional.empty(), SealCodec.decode(Arrays.copyOf(good, good.length - 1)));   // truncated
         assertEquals(Optional.empty(), SealCodec.decode(Arrays.copyOf(good, good.length + 1)));   // extra byte
         byte[] version = good.clone();

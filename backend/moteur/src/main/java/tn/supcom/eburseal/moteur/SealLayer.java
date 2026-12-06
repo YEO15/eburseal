@@ -55,10 +55,11 @@ public final class SealLayer {
     }
 
     /** Hides {@code diploma} in {@code page} (modified in place). */
-    public void write(LumaBlocks page, int[] order, IssuedDiploma diploma)
+    /** Hides {@code diploma} and the {@code nameCheck} of its page ({@link NameZoneCheck#measure}). */
+    public void write(LumaBlocks page, int[] order, IssuedDiploma diploma, byte[] nameCheck)
             throws GeneralSecurityException, InterruptedException {
         checkRoom(page, order);
-        byte[] frame = SealFrame.encode(cipher.encrypt(SealCodec.encode(diploma)));
+        byte[] frame = SealFrame.encode(cipher.encrypt(SealCodec.encode(diploma, nameCheck)));
         for (int bit = 0; bit < frame.length * 8; bit++) {
             if (bit % BITS_PER_CODEWORD == 0 && Thread.interrupted()) {
                 throw new InterruptedException();
@@ -77,7 +78,8 @@ public final class SealLayer {
      * The diploma hidden in {@code page}, or empty if there is none, if it is damaged beyond
      * repair or if it was not made with this platform's keys. A broken server throws.
      */
-    public Optional<IssuedDiploma> read(LumaBlocks page, int[] order)
+    /** The diploma and the name check hidden in the page, or empty. */
+    public Optional<SealCodec.Content> read(LumaBlocks page, int[] order)
             throws GeneralSecurityException, InterruptedException {
         if (order.length < RESERVED_BLOCKS || order.length != page.blocksX() * page.blocksY()) {
             return Optional.empty();                    // too small to hold a seal

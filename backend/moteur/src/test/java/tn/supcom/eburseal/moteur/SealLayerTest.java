@@ -66,13 +66,15 @@ class SealLayerTest {
 
     static DocumentImage seal(DocumentImage page, PlatformKeys keys) throws Exception {
         LumaBlocks blocks = LumaBlocks.of(page);
-        new SealLayer(keys, new SecureRandom()).write(blocks, SealLayer.order(keys, blocks), DIPLOMA);
+        new SealLayer(keys, new SecureRandom()).write(blocks, SealLayer.order(keys, blocks), DIPLOMA,
+                NameZoneCheck.measure(page, NameZoneCheckTest.ZONE));
         return blocks.toImage();
     }
 
     static Optional<IssuedDiploma> read(DocumentImage page, PlatformKeys keys) throws Exception {
         LumaBlocks blocks = LumaBlocks.of(page);
-        return new SealLayer(keys, new SecureRandom()).read(blocks, SealLayer.order(keys, blocks));
+        return new SealLayer(keys, new SecureRandom()).read(blocks, SealLayer.order(keys, blocks))
+                .map(SealCodec.Content::diploma);
     }
 
     static DocumentImage jpeg(DocumentImage page, float quality) throws IOException {

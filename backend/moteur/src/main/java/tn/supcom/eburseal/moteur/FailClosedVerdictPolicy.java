@@ -15,14 +15,15 @@ import java.util.Objects;
  *   <li>signature FORGED: FORGED (the seal was altered or signed with a wrong key);</li>
  *   <li>signature not AUTHENTIC (UNDETERMINED, or any other value): UNDETERMINED;</li>
  *   <li>watermark ABSENT on a readable picture: FORGED (a valid seal copied onto another page);</li>
+ *   <li>name zone ABSENT: FORGED (the name was replaced on a real diploma, {@link NameZoneCheck});</li>
  *   <li>diploma REVOKED in the registry: REVOKED (a real diploma, withdrawn);</li>
  *   <li>diploma not ACTIVE (unknown to the registry): UNDETERMINED;</li>
- *   <li>watermark not PRESENT (UNREADABLE): UNDETERMINED;</li>
+ *   <li>watermark or name zone not PRESENT (UNREADABLE): UNDETERMINED;</li>
  *   <li>otherwise: AUTHENTIC.</li>
  * </ol>
  *
- * So AUTHENTIC requires ALL of: aligned, a seal, a valid signature, the watermark PRESENT and the
- * diploma ACTIVE; any missing proof lowers the answer, never raises it (fail-closed).
+ * So AUTHENTIC requires ALL of: aligned, a seal, a valid signature, the watermark PRESENT, the
+ * name zone PRESENT and the diploma ACTIVE; any missing proof lowers the answer, never raises it (fail-closed).
  *
  * <p>Why REVOKED comes after the watermark check: a seal copied from a revoked diploma onto a
  * forged page is a forgery first. Why an unknown diploma is not FORGED: a valid signature means
@@ -46,13 +47,14 @@ public final class FailClosedVerdictPolicy implements VerdictPolicy {
         if (signature != Verdict.AUTHENTIC) {
             return Verdict.UNDETERMINED;
         }
-        if (extraction.watermark() == MarkReading.ABSENT) {
+        if (extraction.watermark() == MarkReading.ABSENT || extraction.nameZone() == MarkReading.ABSENT) {
             return Verdict.FORGED;
         }
         if (status == DiplomaStatus.REVOKED) {
             return Verdict.REVOKED;
         }
-        if (status != DiplomaStatus.ACTIVE || extraction.watermark() != MarkReading.PRESENT) {
+        if (status != DiplomaStatus.ACTIVE || extraction.watermark() != MarkReading.PRESENT
+                || extraction.nameZone() != MarkReading.PRESENT) {
             return Verdict.UNDETERMINED;
         }
         return Verdict.AUTHENTIC;
