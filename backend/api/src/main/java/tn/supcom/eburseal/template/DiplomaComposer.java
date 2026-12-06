@@ -115,6 +115,30 @@ public class DiplomaComposer {
         return page;
     }
 
+    /**
+     * Where a name may be printed on a page of this layout: the whole line, as fractions of the
+     * page (x, y, width, height). The engine keeps a coarse profile of the ink of this zone in the
+     * seal, so a name replaced on a real diploma is detected (moteur NameZoneCheck); a name of any
+     * length, shrunk or not, always falls inside it, and so does a longer one written in its place.
+     */
+    public record NameLine(double x, double y, double width, double height) {
+    }
+
+    public NameLine nameLine(TemplateLayout layout, int pageWidth, int pageHeight) {
+        Position at = layout.get(Field.NAME);
+        double room = Math.min(pageWidth * 0.84, 2 * Math.min(at.x(), 1 - at.x()) * pageWidth * 0.96);
+        Font font = bold.deriveFont((float) (pageHeight * Style.NAME.share));
+        java.awt.font.LineMetrics metrics = font.getLineMetrics("ÉÇgjpqy’", new FontRenderContext(null, true, true));
+        // The baseline of compose(): centre y + (ascent - descent) / 2; the zone runs from the
+        // accents above the capitals to the descenders, with a small margin.
+        double baseline = at.y() * pageHeight + (metrics.getAscent() - metrics.getDescent()) / 2;
+        double top = Math.max(0, baseline - metrics.getAscent() * 1.08);
+        double bottom = Math.min(pageHeight, baseline + metrics.getDescent() * 1.15);
+        double left = Math.max(0, at.x() * pageWidth - room / 2);
+        double right = Math.min(pageWidth, at.x() * pageWidth + room / 2);
+        return new NameLine(left / pageWidth, top / pageHeight, (right - left) / pageWidth, (bottom - top) / pageHeight);
+    }
+
     /** "1er décembre 2026", "9 décembre 2026": the French way. */
     static String date(LocalDate day) {
         return (day.getDayOfMonth() == 1 ? "1er" : String.valueOf(day.getDayOfMonth())) + " " + DAY.format(day);
