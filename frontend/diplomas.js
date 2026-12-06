@@ -123,7 +123,7 @@ function frame() {
         return;
     }
     const search = el("input", { id: "dip-search", type: "search", autocomplete: "off", spellcheck: "false",
-        maxlength: "120", placeholder: "Matricule, intitulé ou référence", "aria-label": "Rechercher un diplôme" });
+        maxlength: "64", placeholder: "Matricule, intitulé ou référence", "aria-label": "Rechercher un diplôme" });
     search.addEventListener("input", () => {
         clearTimeout(typing);
         typing = setTimeout(() => {
