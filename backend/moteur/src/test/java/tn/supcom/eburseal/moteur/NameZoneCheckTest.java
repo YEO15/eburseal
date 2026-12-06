@@ -1,0 +1,111 @@
+package tn.supcom.eburseal.moteur;
+
+import org.junit.jupiter.api.Test;
+
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.image.BufferedImage;
+import java.util.Arrays;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** A name replaced on a real page is seen; the usual damage of a photo or a scan is not mistaken for it. */
+class NameZoneCheckTest {
+
+    /** On {@link SealLayerTest#page()}, the second line plays the holder's name (baseline 550, 60 px). */
+    static final NameZone ZONE = new NameZone(0.05, 485 / 1800.0, 0.90, 90 / 1800.0);
+
+    /** The page with another text on the "name" line, printed the same way: what a forger would do. */
+    static DocumentImage renamed(DocumentImage page, String name) {
+        BufferedImage source = page.pixels();
+        BufferedImage out = new BufferedImage(source.getWidth(), source.getHeight(), BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = out.createGraphics();
+        g.drawImage(source, 0, 0, null);
+        for (int y = 485; y < 575; y++) {                       // the security background, redrawn
+            for (int x = 0; x < source.getWidth(); x++) {
+                int v = (int) (232 + 6 * Math.sin(x / 9.0 + Math.sin(y / 40.0) * 3) + 5 * Math.sin(y / 11.0 + x / 57.0));
+                out.setRGB(x, y, new Color(v, v - 2, v - 6).getRGB());
+            }
+        }
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setColor(new Color(25, 25, 35));
+        g.setFont(new Font(Font.SERIF, Font.PLAIN, 60));
+        g.drawString(name, 150, 550);
+        g.dispose();
+        return new DocumentImage(out);
+    }
+
+    @Test
+    void theSamePageMatchesAfterUsualDamage() {
+        DocumentImage page = SealLayerTest.page();
+        byte[] check = NameZoneCheck.measure(page, ZONE);
+        assertEquals(MarkReading.PRESENT, NameZoneCheck.compare(page, check));
+        assertEquals(MarkReading.PRESENT, NameZoneCheck.compare(SealBenchTest.jpeg(SealBenchTest.jpeg(page, 0.95f), 0.75f), check));
+        assertEquals(MarkReading.PRESENT, NameZoneCheck.compare(SealBenchTest.resized(SealBenchTest.jpeg(page, 0.75f), 0.75), check));
+        assertEquals(MarkReading.PRESENT, NameZoneCheck.compare(SealBenchTest.jpeg(page, 0.50f), check));
+    }
+
+    @Test
+    void anotherNameDoesNotMatch() {
+        DocumentImage page = SealLayerTest.page();
+        byte[] check = NameZoneCheck.measure(page, ZONE);
+        for (String name : new String[] {"DIPLOME D'ARCHITECTE", "MASTER EN DROIT", "DIPLOME D'INGENIEUR EN CHEF", "DIPLOME"}) {
+            assertEquals(MarkReading.ABSENT, NameZoneCheck.compare(SealBenchTest.jpeg(renamed(page, name), 0.75f), check), name);
+        }
+    }
+
+    /** A page shifted by a few pixels (a re-aligned photo is never exact) still matches. */
+    @Test
+    void aSmallShiftIsTolerated() {
+        DocumentImage page = SealLayerTest.page();
+        byte[] check = NameZoneCheck.measure(page, ZONE);
+        BufferedImage shifted = new BufferedImage(page.pixels().getWidth(), page.pixels().getHeight(), BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = shifted.createGraphics();
+        g.setColor(Color.WHITE);
+        g.fillRect(0, 0, shifted.getWidth(), shifted.getHeight());
+        g.drawImage(page.pixels(), 5, -4, null);
+        g.dispose();
+        assertEquals(MarkReading.PRESENT, NameZoneCheck.compare(new DocumentImage(shifted), check));
+    }
+
+    /** No ink in the zone, or bytes that are not a check: nothing to judge, never PRESENT. */
+    @Test
+    void nothingToJudgeIsUnreadable() {
+        DocumentImage page = SealLayerTest.page();
+        NameZone empty = new NameZone(0.05, 0.93, 0.90, 0.04);          // bottom margin: paper only
+        assertEquals(MarkReading.UNREADABLE, NameZoneCheck.compare(page, NameZoneCheck.measure(page, empty)));
+        assertEquals(MarkReading.UNREADABLE, NameZoneCheck.compare(page, new byte[3]));
+        assertEquals(MarkReading.UNREADABLE, NameZoneCheck.compare(page, null));
+        byte[] noZone = NameZoneCheck.measure(page, ZONE);
+        noZone[2] = noZone[0];                                          // right edge = left edge
+        assertEquals(MarkReading.UNREADABLE, NameZoneCheck.compare(page, noZone));
+    }
+
+    /** The zone is kept on 4 bytes, rounded outward: it can only grow, never cut the name. */
+    @Test
+    void theZoneIsStoredRoundedOutward() {
+        NameZone back = NameZone.fromBytes(ZONE.toBytes(), 0);
+        assertTrue(back.x() <= ZONE.x() && back.y() <= ZONE.y());
+        assertTrue(back.x() + back.width() >= ZONE.x() + ZONE.width() - 1e-9);
+        assertTrue(back.y() + back.height() >= ZONE.y() + ZONE.height() - 1e-9);
+        assertThrows(IllegalArgumentException.class, () -> new NameZone(0.5, 0.5, 0.6, 0.1));
+        assertThrows(IllegalArgumentException.class, () -> new NameZone(-0.1, 0.5, 0.2, 0.1));
+        assertThrows(IllegalArgumentException.class, () -> new NameZone(0.1, 0.5, 0, 0.1));
+    }
+
+    /** The name cannot be read back from the stored bytes: only 48 coarse ink levels. */
+    @Test
+    void theCheckIsSmallAndCoarse() {
+        byte[] check = NameZoneCheck.measure(SealLayerTest.page(), ZONE);
+        assertEquals(NameZoneCheck.BYTES, check.length);
+        assertEquals(28, check.length);
+        int[] profile = NameZoneCheck.profile(SealLayerTest.page(), ZONE);
+        assertEquals(15, Arrays.stream(profile).max().orElseThrow());     // scaled to the darkest strip
+        assertArrayEquals(Arrays.copyOf(check, 4), ZONE.toBytes());
+    }
+}

@@ -37,7 +37,7 @@ class DctEngineTest {
 
     @Test
     void theSealIsReadBackByTheEngine() throws Exception {
-        SealedDocument sealed = engine.seal(SealLayerTest.page(), DIPLOMA, COPY, SUPCOM);
+        SealedDocument sealed = engine.seal(SealLayerTest.page(), DIPLOMA, COPY, SUPCOM, NameZoneCheckTest.ZONE);
         assertEquals(DIPLOMA.diplomaId(), sealed.diplomaId());
         assertEquals(COPY, sealed.copyId());
         Extraction read = engine.extract(sealed.image(), NO_KEYS);
@@ -48,7 +48,7 @@ class DctEngineTest {
     /** Fail-closed while tasks 2 and 4 are not merged: never PRESENT, so never AUTHENTIC. */
     @Test
     void withoutWatermarkYetTheMarkIsNeverPresent() throws Exception {
-        SealedDocument sealed = engine.seal(SealLayerTest.page(), DIPLOMA, COPY, SUPCOM);
+        SealedDocument sealed = engine.seal(SealLayerTest.page(), DIPLOMA, COPY, SUPCOM, NameZoneCheckTest.ZONE);
         Extraction read = engine.extract(sealed.image(), NO_KEYS);
         assertEquals(MarkReading.UNREADABLE, read.watermark());
         assertEquals(Optional.empty(), read.copyId());
@@ -59,7 +59,7 @@ class DctEngineTest {
     void thePageGivenIsNotModified() throws Exception {
         DocumentImage page = SealLayerTest.page();
         int before = page.pixels().getRGB(100, 100);
-        SealedDocument sealed = engine.seal(page, DIPLOMA, COPY, SUPCOM);
+        SealedDocument sealed = engine.seal(page, DIPLOMA, COPY, SUPCOM, NameZoneCheckTest.ZONE);
         assertNotSame(page.pixels(), sealed.image().pixels());
         assertEquals(before, page.pixels().getRGB(100, 100));
     }
@@ -75,15 +75,26 @@ class DctEngineTest {
     @Test
     void refusesADiplomaOfAnotherInstitutionOrKey() {
         assertThrows(IllegalArgumentException.class,
-                () -> engine.seal(SealLayerTest.page(), DIPLOMA, COPY, institution("esatic", DIPLOMA.kid())));
+                () -> engine.seal(SealLayerTest.page(), DIPLOMA, COPY, institution("esatic", DIPLOMA.kid()), NameZoneCheckTest.ZONE));
         assertThrows(IllegalArgumentException.class,
-                () -> engine.seal(SealLayerTest.page(), DIPLOMA, COPY, institution(DIPLOMA.institution(), "supcom-old")));
+                () -> engine.seal(SealLayerTest.page(), DIPLOMA, COPY, institution(DIPLOMA.institution(), "supcom-old"), NameZoneCheckTest.ZONE));
+    }
+
+    /** A real diploma reads its name zone back; the same page with another name gives ABSENT. */
+    @Test
+    void aReplacedNameIsSeenByTheEngine() throws Exception {
+        SealedDocument sealed = engine.seal(SealLayerTest.page(), DIPLOMA, COPY, SUPCOM, NameZoneCheckTest.ZONE);
+        assertEquals(MarkReading.PRESENT, engine.extract(SealBenchTest.jpeg(sealed.image(), 0.75f), NO_KEYS).nameZone());
+        DocumentImage forged = NameZoneCheckTest.renamed(sealed.image(), "DIPLOME D'ARCHITECTE");
+        Extraction read = engine.extract(SealBenchTest.jpeg(forged, 0.75f), NO_KEYS);
+        assertEquals(Optional.of(DIPLOMA), read.seal());              // the seal survives the edit...
+        assertEquals(MarkReading.ABSENT, read.nameZone());              // ...but the name check does not
     }
 
     @Test
     void refusesAMalformedCopyId() {
         for (String bad : new String[] {null, "", "9F86D081884C7D65", "9f86d081884c7d6", "3f2a9c1e-5b7d-4e8a-9c21-7d4e5f6a8b90"}) {
-            assertThrows(IllegalArgumentException.class, () -> engine.seal(SealLayerTest.page(), DIPLOMA, bad, SUPCOM));
+            assertThrows(IllegalArgumentException.class, () -> engine.seal(SealLayerTest.page(), DIPLOMA, bad, SUPCOM, NameZoneCheckTest.ZONE));
         }
     }
 }

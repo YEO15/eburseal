@@ -28,14 +28,17 @@ public interface DissimulationEngine {
      *   <li>seal: the signed {@code diploma}, encrypted, with an error-correcting code;</li>
      *   <li>fingerprint: {@code copyId}, with {@code keys.derive(FINGERPRINT, ...)}.</li>
      * </ol>
+     * The seal also carries the ink profile of {@code nameZone} ({@link NameZoneCheck}), so a name
+     * replaced on the page is detected at verification; the name itself is never stored.
      *
      * @param diploma already signed by the institution (crypto module), for {@code keys.kid()}
      * @param copyId  64-bit fingerprint of this copy, 16 lowercase hex characters (API contract v4);
      *                the caller records to whom it is given
+     * @param nameZone where the holder's name is printed (the whole line it may take)
      * @throws IllegalArgumentException if {@code diploma} does not belong to {@code keys}
      */
     SealedDocument seal(DocumentImage page, IssuedDiploma diploma, String copyId,
-                        InstitutionKeys keys) throws InterruptedException;
+                        InstitutionKeys keys, NameZone nameZone) throws InterruptedException;
 
     /**
      * Re-aligns {@code photo}, reads the seal, then looks up the keys of the kid it names to

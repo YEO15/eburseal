@@ -79,6 +79,8 @@ class SealBenchTest {
         DctEngine engine = new DctEngine(SealLayerTest.keys(7), new SecureRandom());
         DocumentImage template = template();
         int[] read = new int[ATTACKS.size()];
+        int[] named = new int[ATTACKS.size()];
+        int renamedSeen = 0;
         long[] millis = new long[ATTACKS.size()];
         double minDb = Double.POSITIVE_INFINITY;
         double sumDb = 0;
@@ -89,7 +91,7 @@ class SealBenchTest {
             IssuedDiploma diploma = diploma(i);
             InstitutionKeys keys = DctEngineTest.institution(diploma.institution(), diploma.kid());
             long start = System.nanoTime();
-            DocumentImage sealed = engine.seal(page, diploma, COPY, keys).image();
+            DocumentImage sealed = engine.seal(page, diploma, COPY, keys, nameZone(page)).image();
             sealMillis += (System.nanoTime() - start) / 1_000_000;
             double db = Psnr.of(page, sealed);
             minDb = Math.min(minDb, db);
@@ -97,15 +99,24 @@ class SealBenchTest {
             for (int a = 0; a < ATTACKS.size(); a++) {
                 DocumentImage attacked = ATTACKS.get(a).apply().apply(sealed);
                 long t = System.nanoTime();
-                Optional<IssuedDiploma> found = engine.extract(attacked, NO_KEYS).seal();
+                Extraction extraction = engine.extract(attacked, NO_KEYS);
                 millis[a] += (System.nanoTime() - t) / 1_000_000;
-                if (found.equals(Optional.of(diploma))) {
+                if (extraction.seal().equals(Optional.of(diploma))) {
                     read[a]++;
+                    if (extraction.nameZone() == MarkReading.PRESENT) {
+                        named[a]++;
+                    }
                 }
+            }
+            // A forger keeps the real page and prints another graduate's name in its place.
+            DocumentImage forged = jpeg(jpeg(renamed(template, sealed, NAMES[(i + 3) % NAMES.length]), 0.95f), 0.75f);
+            Extraction caught = engine.extract(forged, NO_KEYS);
+            if (caught.seal().isPresent() && caught.nameZone() == MarkReading.ABSENT) {
+                renamedSeen++;
             }
         }
 
-        String report = report(template, minDb, sumDb / PAGES, sealMillis / PAGES, read, millis);
+        String report = report(template, minDb, sumDb / PAGES, sealMillis / PAGES, read, named, millis, renamedSeen);
         Path out = Path.of("target", "bench", "seal-bench.md");
         Files.createDirectories(out.getParent());
         Files.writeString(out, report, StandardCharsets.UTF_8);
@@ -115,8 +126,10 @@ class SealBenchTest {
         for (int a = 0; a < ATTACKS.size(); a++) {
             if (ATTACKS.get(a).required()) {
                 assertTrue(read[a] == PAGES, ATTACKS.get(a).name() + " : " + read[a] + " / " + PAGES);
+                assertTrue(named[a] == PAGES, ATTACKS.get(a).name() + ", nom : " + named[a] + " / " + PAGES);
             }
         }
+        assertTrue(renamedSeen == PAGES, "nom remplacé détecté : " + renamedSeen + " / " + PAGES);
     }
 
     // ------------------------------------------------------------------ pages
@@ -152,6 +165,31 @@ class SealBenchTest {
         g.fillRect(w - w / 7, h - w / 7, w / 10, w / 10);      // where the QR code goes
         g.dispose();
         return new DocumentImage(page);
+    }
+
+    /** The line where {@link #filled} prints the name: its whole allowed width, ascent to descent. */
+    static NameZone nameZone(DocumentImage page) {
+        double width = page.pixels().getWidth();
+        double height = page.pixels().getHeight();
+        double size = width / 32;
+        double top = (height * 0.50 - size) / height;
+        double bottom = (height * 0.50 + size * 0.35) / height;
+        return new NameZone(0.08, top, 0.84, bottom - top);
+    }
+
+    /** The sealed page with the name line wiped back to the template and another name printed. */
+    static DocumentImage renamed(DocumentImage template, DocumentImage sealed, String name) {
+        BufferedImage page = sealed.pixels();
+        BufferedImage out = new BufferedImage(page.getWidth(), page.getHeight(), BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = out.createGraphics();
+        g.drawImage(page, 0, 0, null);
+        int[] zone = nameZone(sealed).pixels(page.getWidth(), page.getHeight());
+        g.drawImage(template.pixels().getSubimage(zone[0], zone[1], zone[2], zone[3]), zone[0], zone[1], null);
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        g.setColor(new Color(20, 24, 34));
+        center(g, new Font(Font.SERIF, Font.BOLD, page.getWidth() / 32), name, page.getWidth(), (int) (page.getHeight() * 0.50));
+        g.dispose();
+        return new DocumentImage(out);
     }
 
     private static void center(Graphics2D g, Font font, String text, int width, int y) {
@@ -248,8 +286,12 @@ class SealBenchTest {
 
     // ------------------------------------------------------------------ report
 
+    private static String mark(int count) {
+        return count == PAGES ? "✅" : count == 0 ? "❌" : "⚠️";
+    }
+
     private static String report(DocumentImage template, double minDb, double meanDb, long sealMillis,
-                                 int[] read, long[] millis) {
+                                 int[] read, int[] named, long[] millis, int renamedSeen) {
         StringBuilder r = new StringBuilder();
         r.append("# Banc de qualité du sceau (tâche 8)\n\n");
         r.append(String.format(Locale.FRANCE, "Pages : %d diplômes remplis sur le modèle de test, %d x %d pixels (300 dpi).%n%n",
@@ -262,13 +304,15 @@ class SealBenchTest {
         r.append(String.format(Locale.FRANCE, "Place : %d blocs sur la page, %d réservés au sceau (%.0f %%). "
                 + "Une page A4 doit faire au moins %.0f dpi pour le recevoir, sans compter le filigrane et l'empreinte.%n%n",
                 blocks, SealLayer.RESERVED_BLOCKS, 100.0 * SealLayer.RESERVED_BLOCKS / blocks, Math.ceil(minDpi)));
-        r.append("| Transformation | Exigée | Sceau relu | Lecture (ms par page) |\n|---|---|---|---|\n");
+        r.append("| Transformation | Exigée | Sceau relu | Nom reconnu | Lecture (ms par page) |\n|---|---|---|---|---|\n");
         for (int a = 0; a < ATTACKS.size(); a++) {
             Attack attack = ATTACKS.get(a);
-            r.append(String.format(Locale.FRANCE, "| %s | %s | %d / %d %s | %d |%n", attack.name(),
-                    attack.required() ? "oui" : "non", read[a], PAGES,
-                    read[a] == PAGES ? "✅" : read[a] == 0 ? "❌" : "⚠️", millis[a] / PAGES));
+            r.append(String.format(Locale.FRANCE, "| %s | %s | %d / %d %s | %d / %d %s | %d |%n", attack.name(),
+                    attack.required() ? "oui" : "non", read[a], PAGES, mark(read[a]), named[a], PAGES, mark(named[a]),
+                    millis[a] / PAGES));
         }
+        r.append(String.format(Locale.FRANCE, "%nNom remplacé par celui d'un autre diplômé (puis JPEG 95 et 75) : "
+                + "détecté %d / %d %s (exigé).%n", renamedSeen, PAGES, mark(renamedSeen)));
         r.append("\nLigne « Exigée » : le build échoue si une seule page n'est pas relue.\n");
         return r.toString();
     }
