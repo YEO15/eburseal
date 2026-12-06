@@ -10,6 +10,7 @@ import { hasActivation, showActivation, takeActivationToken } from "./activation
 import { resetInstitutions, showInstitutions } from "./institutions.js";
 import { resetTeam, showTeam } from "./team.js";
 import { resetTemplate, showTemplate } from "./template.js";
+import { promotionSession, showPromotion } from "./promotion.js";
 
 /** Views and the roles allowed to see them; the first allowed view is the role's home. */
 const VIEWS = {
@@ -21,16 +22,17 @@ const VIEWS = {
     admin: ["ADMINISTRATEUR"],
     audit: ["AUDITEUR"]
 };
-const LABELS = { issuer: "Diplômes", institution: "Mon équipe", template: "Modèle de diplôme", admin: "Établissements",
+const LABELS = { issuer: "Émettre", institution: "Mon équipe", template: "Modèle de diplôme", admin: "Établissements",
     audit: "Audit" };
-const NAV_ICONS = { issuer: "file-certificate", institution: "users", template: "template", admin: "building",
+const NAV_ICONS = { issuer: "certificate", institution: "users", template: "template", admin: "building",
     audit: "shield-check" };
 /** What happens when a view is shown (data loaded each time: always the current state). */
 const ON_SHOW = {
     activation: () => showActivation(activated),
     admin: () => showInstitutions(notice),
     institution: () => showTeam(notice),
-    template: () => showTemplate(notice)
+    template: () => showTemplate(notice),
+    issuer: () => showPromotion(notice)
 };
 let shownView = null;
 
@@ -125,6 +127,7 @@ onSessionChange((user, reason) => {
         say(notice, "");
     }
     route();
+    promotionSession(user, reason);          // after route(): its message must stay visible
 });
 
 withIcon(logout, "logout");

@@ -82,9 +82,17 @@
       </div>
     </section>
 
-    <section id="view-issuer" hidden>
-      <h2>Espace émetteur</h2>
-      <div id="issuer-slot"></div>
+    <!-- Task 21: a whole promotion issued from the list of graduates (filled by promotion.js). -->
+    <section id="view-issuer" class="workspace" hidden>
+      <div class="page-head">
+        <div>
+          <h2>Émettre une promotion</h2>
+          <p class="page-sub">Votre liste de diplômés suffit : EburSeal remplit votre modèle, ajoute le QR de vérification et scelle chaque diplôme.</p>
+        </div>
+      </div>
+      <ol id="promo-steps" class="steps" aria-label="Étapes"></ol>
+      <input id="promo-file" type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+      <div id="promo-content"></div>
     </section>
 
     <!-- Task 20: the institution's administrator and his team (filled by team.js). -->
