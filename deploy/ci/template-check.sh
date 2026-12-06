@@ -53,6 +53,7 @@ expect "layout before a background" 409 "$(json PUT /institution/template/layout
 echo "== Background: the administrator only, validated files only"
 expect "issuer uploads a background" 403 "$(call PUT /institution/template/background "$ISSUER" -H 'Content-Type: image/png' --data-binary @"$FIX/diploma-template.png")"
 expect "PNG template" 200 "$(call PUT /institution/template/background "$ADMIN" -H 'Content-Type: image/png' --data-binary @"$FIX/diploma-template.png")"
+[ "$(jq -r .width "$TMP/out")" -ge 3508 ] && pass "150 dpi image enlarged to an A4 page at 300 dpi ($(jq -r .width "$TMP/out") px)" || fail "PNG size: $(cat "$TMP/out")"
 expect "PDF template (drawn at 300 dpi)" 200 "$(call PUT /institution/template/background "$ADMIN" -H 'Content-Type: application/pdf' --data-binary @"$FIX/diploma-template.pdf")"
 [ "$(jq -r .width "$TMP/out")" -ge 3000 ] && pass "PDF drawn at full resolution ($(jq -r .width "$TMP/out") px)" || fail "PDF resolution: $(cat "$TMP/out")"
 printf 'MZ\x90\x00 not an image at all' > "$TMP/fake.png"
