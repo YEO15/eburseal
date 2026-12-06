@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** The whole truth table: 2 x 2 x 3 x 4 x 3 = 144 cases, each checked against the rules. */
+/** The whole truth table: 2 x 2 x 3 x 3 x 4 x 3 = 432 cases, each checked against the rules. */
 class FailClosedVerdictPolicyTest {
 
     static final IssuedDiploma DIPLOMA = new IssuedDiploma(
@@ -23,9 +23,14 @@ class FailClosedVerdictPolicyTest {
 
     private final VerdictPolicy policy = new FailClosedVerdictPolicy();
 
-    record Case(boolean aligned, boolean seal, MarkReading watermark, Verdict signature, DiplomaStatus status) {
+    record Case(boolean aligned, boolean seal, MarkReading watermark, MarkReading name, Verdict signature,
+                DiplomaStatus status) {
+        Case(boolean aligned, boolean seal, MarkReading watermark, Verdict signature, DiplomaStatus status) {
+            this(aligned, seal, watermark, MarkReading.PRESENT, signature, status);
+        }
+
         Extraction extraction() {
-            return new Extraction(aligned, seal ? Optional.of(DIPLOMA) : Optional.empty(), watermark, Optional.empty());
+            return new Extraction(aligned, seal ? Optional.of(DIPLOMA) : Optional.empty(), watermark, Optional.empty(), name);
         }
     }
 
@@ -34,9 +39,11 @@ class FailClosedVerdictPolicyTest {
         for (boolean aligned : new boolean[] {true, false}) {
             for (boolean seal : new boolean[] {true, false}) {
                 for (MarkReading watermark : MarkReading.values()) {
-                    for (Verdict signature : Verdict.values()) {
-                        for (DiplomaStatus status : DiplomaStatus.values()) {
-                            cases.add(new Case(aligned, seal, watermark, signature, status));
+                    for (MarkReading name : MarkReading.values()) {
+                        for (Verdict signature : Verdict.values()) {
+                            for (DiplomaStatus status : DiplomaStatus.values()) {
+                                cases.add(new Case(aligned, seal, watermark, name, signature, status));
+                            }
                         }
                     }
                 }
@@ -51,7 +58,7 @@ class FailClosedVerdictPolicyTest {
 
     @Test
     void theTableHasEveryCase() {
-        assertEquals(2 * 2 * 3 * 4 * 3, allCases().size());
+        assertEquals(2 * 2 * 3 * 3 * 4 * 3, allCases().size());
     }
 
     /** SR-DIM-05: AUTHENTIC in exactly one case, the one where every proof is there. */
@@ -59,7 +66,7 @@ class FailClosedVerdictPolicyTest {
     void authenticOnlyWhenEveryProofIsThere() {
         for (Case c : allCases()) {
             boolean everything = c.aligned() && c.seal() && c.watermark() == MarkReading.PRESENT
-                    && c.signature() == Verdict.AUTHENTIC && c.status() == DiplomaStatus.ACTIVE;
+                    && c.name() == MarkReading.PRESENT && c.signature() == Verdict.AUTHENTIC && c.status() == DiplomaStatus.ACTIVE;
             assertEquals(everything, decide(c) == Verdict.AUTHENTIC, c.toString());
         }
     }
@@ -69,18 +76,20 @@ class FailClosedVerdictPolicyTest {
     void revokedOnlyForARealWithdrawnDiploma() {
         for (Case c : allCases()) {
             boolean real = c.aligned() && c.seal() && c.signature() == Verdict.AUTHENTIC
-                    && c.watermark() != MarkReading.ABSENT && c.status() == DiplomaStatus.REVOKED;
+                    && c.watermark() != MarkReading.ABSENT && c.name() != MarkReading.ABSENT
+                    && c.status() == DiplomaStatus.REVOKED;
             assertEquals(real, decide(c) == Verdict.REVOKED, c.toString());
         }
     }
 
-    /** FORGED needs positive evidence: a bad signature, or a readable page without the watermark. */
+    /** FORGED needs positive evidence: a bad signature, a page without the watermark, or a changed name. */
     @Test
     void forgedOnlyWithEvidence() {
         for (Case c : allCases()) {
             boolean readable = c.aligned() && c.seal();
             boolean evidence = readable && (c.signature() == Verdict.FORGED
-                    || (c.signature() == Verdict.AUTHENTIC && c.watermark() == MarkReading.ABSENT));
+                    || (c.signature() == Verdict.AUTHENTIC
+                        && (c.watermark() == MarkReading.ABSENT || c.name() == MarkReading.ABSENT)));
             assertEquals(evidence, decide(c) == Verdict.FORGED, c.toString());
         }
     }
@@ -119,6 +128,11 @@ class FailClosedVerdictPolicyTest {
         assertEquals(Verdict.UNDETERMINED, decide(new Case(true, true, MarkReading.PRESENT, Verdict.AUTHENTIC, DiplomaStatus.UNKNOWN)));
         assertEquals(Verdict.UNDETERMINED, decide(new Case(true, true, MarkReading.PRESENT, Verdict.UNDETERMINED, DiplomaStatus.ACTIVE)));
         assertEquals(Verdict.UNDETERMINED, decide(new Case(true, true, MarkReading.UNREADABLE, Verdict.AUTHENTIC, DiplomaStatus.ACTIVE)));
+        // A real diploma whose name was replaced: FORGED, even if it was also withdrawn.
+        assertEquals(Verdict.FORGED, decide(new Case(true, true, MarkReading.PRESENT, MarkReading.ABSENT, Verdict.AUTHENTIC, DiplomaStatus.ACTIVE)));
+        assertEquals(Verdict.FORGED, decide(new Case(true, true, MarkReading.PRESENT, MarkReading.ABSENT, Verdict.AUTHENTIC, DiplomaStatus.REVOKED)));
+        // A seal made before the name check: never AUTHENTIC.
+        assertEquals(Verdict.UNDETERMINED, decide(new Case(true, true, MarkReading.PRESENT, MarkReading.UNREADABLE, Verdict.AUTHENTIC, DiplomaStatus.ACTIVE)));
     }
 
     @Test

@@ -14,14 +14,22 @@ import tn.supcom.eburseal.commun.IssuedDiploma;
  *                    its signature is NOT verified yet
  * @param watermark   the watermark of the institution named in the seal
  * @param copyId      the fingerprint read, if any (to whom this copy was given)
+ * @param nameZone    the ink of the name's zone compared with the profile in the seal
+ *                    ({@link NameZoneCheck}): ABSENT means the name was changed
  */
 public record Extraction(boolean aligned, Optional<IssuedDiploma> seal,
-                         MarkReading watermark, Optional<String> copyId) {
+                         MarkReading watermark, Optional<String> copyId, MarkReading nameZone) {
 
     public Extraction {
         Objects.requireNonNull(seal, "seal");
         Objects.requireNonNull(watermark, "watermark");
         Objects.requireNonNull(copyId, "copyId");
+        Objects.requireNonNull(nameZone, "nameZone");
+    }
+
+    /** Without the name check (a seal made before it): the name zone is UNREADABLE, never AUTHENTIC. */
+    public Extraction(boolean aligned, Optional<IssuedDiploma> seal, MarkReading watermark, Optional<String> copyId) {
+        this(aligned, seal, watermark, copyId, MarkReading.UNREADABLE);
     }
 
     /** Nothing could be read (no reference pattern): the verdict will be UNDETERMINED. */

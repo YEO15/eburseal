@@ -26,6 +26,10 @@ import java.util.UUID;
  *   1 byte   n, then n bytes   kid (ASCII)
  *  64 bytes  signature (Ed25519, from its 86 base64url characters)
  * </pre>
+ * Version 2 adds, at the end, the {@value NameZoneCheck#BYTES} bytes of {@link NameZoneCheck}
+ * (zone and ink profile of the holder's name; the name itself is never stored). Both versions
+ * are read; only version 2 is written by {@link DctEngine}. The largest version 2 seal still fits
+ * in {@link SealFrame#MAX_CODEWORDS} codewords: the room reserved in the page does not change.
  * Decoding is strict and fail-closed: a wrong version, a length past the end, bytes left over
  * or any field refused by {@link IssuedDiploma} gives {@link Optional#empty()}, never an
  * exception and never a guessed diploma. The signature is NOT checked here (crypto module).
@@ -33,8 +37,16 @@ import java.util.UUID;
 public final class SealCodec {
 
     public static final int VERSION = 1;
-    /** Largest encoding: institution 40, title 120 characters of up to 4 UTF-8 bytes, kid 64. */
-    public static final int MAX_BYTES = 1 + 16 + 1 + 40 + 32 + 2 + 120 * 4 + 2 + 1 + 64 + 64;
+    /** Version with the name check at the end. */
+    public static final int VERSION_NAME_CHECK = 2;
+    /** Largest version 1 encoding: institution 40, title 120 characters of up to 4 UTF-8 bytes, kid 64. */
+    static final int MAX_BYTES_V1 = 1 + 16 + 1 + 40 + 32 + 2 + 120 * 4 + 2 + 1 + 64 + 64;
+    /** Largest encoding (version 2). */
+    public static final int MAX_BYTES = MAX_BYTES_V1 + NameZoneCheck.BYTES;
+
+    /** What a seal holds: the signed diploma, and the name check if the seal has one (version 2). */
+    public record Content(IssuedDiploma diploma, Optional<byte[]> nameCheck) {
+    }
 
     private static final HexFormat HEX = HexFormat.of();
 
@@ -42,8 +54,16 @@ public final class SealCodec {
     }
 
     public static byte[] encode(IssuedDiploma diploma) {
+        return encode(diploma, null);
+    }
+
+    /** Version 2: {@code nameCheck} ({@link NameZoneCheck#measure}) is added at the end. */
+    public static byte[] encode(IssuedDiploma diploma, byte[] nameCheck) {
+        if (nameCheck != null && nameCheck.length != NameZoneCheck.BYTES) {
+            throw new IllegalArgumentException("name check of unexpected size");
+        }
         ByteArrayOutputStream out = new ByteArrayOutputStream(MAX_BYTES);
-        out.write(VERSION);
+        out.write(nameCheck == null ? VERSION : VERSION_NAME_CHECK);
         UUID id = UUID.fromString(diploma.diplomaId());
         out.writeBytes(ByteBuffer.allocate(16).putLong(id.getMostSignificantBits())
                 .putLong(id.getLeastSignificantBits()).array());
@@ -57,16 +77,24 @@ public final class SealCodec {
         out.write(diploma.year());
         writeShort1(out, diploma.kid().getBytes(StandardCharsets.US_ASCII));
         out.writeBytes(Base64.getUrlDecoder().decode(diploma.signature()));
+        if (nameCheck != null) {
+            out.writeBytes(nameCheck);
+        }
         return out.toByteArray();
     }
 
     public static Optional<IssuedDiploma> decode(byte[] bytes) {
+        return decodeContent(bytes).map(Content::diploma);
+    }
+
+    public static Optional<Content> decodeContent(byte[] bytes) {
         if (bytes == null || bytes.length > MAX_BYTES) {
             return Optional.empty();
         }
         ByteBuffer in = ByteBuffer.wrap(bytes);
         try {
-            if (in.get() != VERSION) {
+            int version = in.get();
+            if (version != VERSION && version != VERSION_NAME_CHECK) {
                 return Optional.empty();
             }
             String id = new UUID(in.getLong(), in.getLong()).toString();
@@ -76,10 +104,13 @@ public final class SealCodec {
             int year = in.getShort() & 0xFFFF;
             String kid = new String(take(in, in.get() & 0xFF), StandardCharsets.US_ASCII);
             String signature = Base64.getUrlEncoder().withoutPadding().encodeToString(take(in, 64));
+            Optional<byte[]> nameCheck = version == VERSION_NAME_CHECK
+                    ? Optional.of(take(in, NameZoneCheck.BYTES)) : Optional.empty();
             if (in.hasRemaining()) {
                 return Optional.empty();                 // bytes left over: not our format
             }
-            return Optional.of(new IssuedDiploma(id, institution, holderRef, title, year, kid, signature));
+            return Optional.of(new Content(new IssuedDiploma(id, institution, holderRef, title, year, kid, signature),
+                    nameCheck));
         } catch (java.nio.BufferUnderflowException | IllegalArgumentException e) {
             return Optional.empty();                     // truncated, or a field refused
         }

@@ -6,7 +6,9 @@ import tn.supcom.eburseal.commun.IssuedDiploma;
 import java.util.Arrays;
 import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SealCodecTest {
@@ -44,8 +46,32 @@ class SealCodecTest {
         IssuedDiploma largest = new IssuedDiploma(DIPLOMA.diplomaId(), "a".repeat(40), DIPLOMA.holderRef(),
                 "\uD835\uDC00".repeat(120), 2100, "k".repeat(64), DIPLOMA.signature());
         byte[] bytes = SealCodec.encode(largest);
-        assertEquals(SealCodec.MAX_BYTES, bytes.length);
+        assertEquals(SealCodec.MAX_BYTES_V1, bytes.length);
         assertEquals(Optional.of(largest), SealCodec.decode(bytes));
+        byte[] withName = SealCodec.encode(largest, new byte[NameZoneCheck.BYTES]);
+        assertEquals(SealCodec.MAX_BYTES, withName.length);
+        assertEquals(Optional.of(largest), SealCodec.decode(withName));
+    }
+
+    /** Version 2 carries the name check; version 1 seals are still read, without it. */
+    @Test
+    void theNameCheckTravelsInVersion2() {
+        byte[] check = new byte[NameZoneCheck.BYTES];
+        Arrays.fill(check, (byte) 0x5A);
+        SealCodec.Content content = SealCodec.decodeContent(SealCodec.encode(DIPLOMA, check)).orElseThrow();
+        assertEquals(DIPLOMA, content.diploma());
+        assertArrayEquals(check, content.nameCheck().orElseThrow());
+        assertEquals(Optional.empty(), SealCodec.decodeContent(SealCodec.encode(DIPLOMA)).orElseThrow().nameCheck());
+        byte[] v2 = SealCodec.encode(DIPLOMA, check);
+        assertEquals(Optional.empty(), SealCodec.decode(Arrays.copyOf(v2, v2.length - 1)));      // check cut short
+        assertThrows(IllegalArgumentException.class, () -> SealCodec.encode(DIPLOMA, new byte[3]));
+    }
+
+    /** The name check does not grow the room reserved in the page (watermark and fingerprint keep theirs). */
+    @Test
+    void theLargestSealStillTakesFourCodewords() {
+        assertEquals(4, SealFrame.MAX_CODEWORDS);
+        assertEquals(48_960, SealLayer.RESERVED_BLOCKS);
     }
 
     /** Fail-closed: anything damaged gives empty, never an exception or a half-read diploma. */
