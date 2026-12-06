@@ -35,7 +35,7 @@ class NameZoneCheckTest {
         }
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         g.setColor(new Color(25, 25, 35));
-        g.setFont(new Font(Font.SERIF, Font.PLAIN, 60));
+        g.setFont(TestFonts.serif(Font.PLAIN, 60));
         g.drawString(name, 150, 550);
         g.dispose();
         return new DocumentImage(out);
@@ -105,6 +105,35 @@ class NameZoneCheckTest {
     void aGreyZoneSeparatesPresentFromForged() {
         assertTrue(NameZoneCheck.MAX_STRIP_DIFFERENCE < NameZoneCheck.MIN_FORGED_DIFFERENCE);
         assertTrue(NameZoneCheck.MIN_FORGED_DIFFERENCE <= 4.0, "measured: another name is at 4.0 or more");
+    }
+
+    /**
+     * The check does not depend on the font or the machine: the platform's font and the system's
+     * logical serif (DejaVu on Linux, Times New Roman on Windows), 24 to 60 pixels, black or pale
+     * grey ink, the page itself and after JPEG 75 all match. A real name is far beyond these cases
+     * (bold, about 77 pixels at 300 dpi, near-black ink).
+     */
+    @Test
+    void theCheckDoesNotDependOnTheFont() {
+        for (Font font : new Font[] {TestFonts.serif(Font.PLAIN, 24), TestFonts.serif(Font.PLAIN, 36),
+                TestFonts.serif(Font.PLAIN, 60), new Font(Font.SERIF, Font.PLAIN, 24),
+                new Font(Font.SERIF, Font.PLAIN, 36), new Font(Font.SERIF, Font.PLAIN, 60)}) {
+            for (Color ink : new Color[] {new Color(25, 25, 35), new Color(110, 110, 120)}) {
+                BufferedImage image = new BufferedImage(1800, 1800, BufferedImage.TYPE_INT_RGB);
+                Graphics2D g = image.createGraphics();
+                g.drawImage(renamed(SealLayerTest.page(), "").pixels(), 0, 0, null);   // the line wiped
+                g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+                g.setColor(ink);
+                g.setFont(font);
+                g.drawString("DIPLOME D'INGENIEUR", 150, 550);
+                g.dispose();
+                DocumentImage page = new DocumentImage(image);
+                byte[] check = NameZoneCheck.measure(page, ZONE);
+                String label = font.getFontName() + " " + font.getSize() + " px, ink " + ink.getRed();
+                assertEquals(MarkReading.PRESENT, NameZoneCheck.compare(page, check), label);
+                assertEquals(MarkReading.PRESENT, NameZoneCheck.compare(SealBenchTest.jpeg(page, 0.75f), check), label);
+            }
+        }
     }
 
     /** A page shifted by a few pixels (a re-aligned photo is never exact) still matches. */

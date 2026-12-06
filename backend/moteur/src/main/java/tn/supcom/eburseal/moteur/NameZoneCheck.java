@@ -77,9 +77,13 @@ public final class NameZoneCheck {
     public static byte[] measure(DocumentImage page, NameZone zone) {
         Objects.requireNonNull(page, "page");
         Objects.requireNonNull(zone, "zone");
-        int[] profile = profile(page, zone);
+        // Measured on the zone as stored (4 bytes, rounded outward), the very zone compare() reads
+        // back: measured on the exact zone, the strips were a few pixels apart from the ones read
+        // at verification, and the difference depended on the font (Times on Windows: UNREADABLE).
+        byte[] stored = zone.toBytes();
+        int[] profile = profile(page, NameZone.fromBytes(stored, 0));
         byte[] out = new byte[BYTES];
-        System.arraycopy(zone.toBytes(), 0, out, 0, 4);
+        System.arraycopy(stored, 0, out, 0, 4);
         for (int i = 0; i < COLUMNS; i += 2) {
             out[4 + i / 2] = (byte) ((profile[i] << 4) | profile[i + 1]);
         }

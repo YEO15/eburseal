@@ -170,10 +170,10 @@ class SealBenchTest {
         int w = page.getWidth();
         int h = page.getHeight();
         g.setColor(new Color(20, 24, 34));
-        center(g, new Font(Font.SERIF, Font.BOLD, w / 32), NAMES[i % NAMES.length], w, (int) (h * 0.50));
-        center(g, new Font(Font.SERIF, Font.PLAIN, w / 42), TITLES[i % TITLES.length], w, (int) (h * 0.41));
-        center(g, new Font(Font.SERIF, Font.ITALIC, w / 56), "Mention Très bien", w, (int) (h * 0.57));
-        center(g, new Font(Font.SERIF, Font.PLAIN, w / 60), "Délivré le " + (1 + i) + " juillet 2026", w, (int) (h * 0.66));
+        center(g, TestFonts.serif(Font.BOLD, w / 32), NAMES[i % NAMES.length], w, (int) (h * 0.50));
+        center(g, TestFonts.serif(Font.PLAIN, w / 42), TITLES[i % TITLES.length], w, (int) (h * 0.41));
+        center(g, TestFonts.serif(Font.ITALIC, w / 56), "Mention Très bien", w, (int) (h * 0.57));
+        center(g, TestFonts.serif(Font.PLAIN, w / 60), "Délivré le " + (1 + i) + " juillet 2026", w, (int) (h * 0.66));
         g.fillRect(w - w / 7, h - w / 7, w / 10, w / 10);      // where the QR code goes
         g.dispose();
         return new DocumentImage(page);
@@ -228,7 +228,7 @@ class SealBenchTest {
         g.drawImage(template.pixels().getSubimage(zone[0], zone[1], zone[2], zone[3]), zone[0], zone[1], null);
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         g.setColor(new Color(20, 24, 34));
-        center(g, new Font(Font.SERIF, Font.BOLD, page.getWidth() / 32), name, page.getWidth(), (int) (page.getHeight() * 0.50));
+        center(g, TestFonts.serif(Font.BOLD, page.getWidth() / 32), name, page.getWidth(), (int) (page.getHeight() * 0.50));
         g.dispose();
         return new DocumentImage(out);
     }
