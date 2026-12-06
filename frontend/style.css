@@ -416,3 +416,29 @@ button.pub-btn:focus-visible, button.pub-choice:focus-visible { outline: 3px sol
     .public main { padding: 0; }
     .pub-band { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* Task 21: "Diplômes émis" (diplomas.js) */
+.dip-stats .stat { background: #fff; border: 1px solid var(--line); }
+.stat.ok .v { color: var(--ok); }
+.dip-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 4px 0 6px; }
+.dip-tools .search { flex: 1; max-width: 440px; margin: 0; }
+.dip-tools .search input { width: 100%; box-sizing: border-box; padding: 10px 12px 10px 36px; border: 1px solid var(--line);
+                          border-radius: 10px; font-size: 15px; }
+.segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #fff; }
+.segmented button { margin: 0; padding: 9px 14px; font-size: 14px; background: #fff; color: var(--muted); border: 0; border-radius: 0; }
+.segmented button + button { border-left: 1px solid var(--line); }
+.segmented button.on { background: #eef3fa; color: var(--navy); font-weight: 600; }
+.dip-hint { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); margin: 6px 0 14px; }
+.dip-found { display: flex; gap: 8px; align-items: center; color: var(--navy); background: #eef3fa; border: 1px solid #c9d8ee;
+             border-radius: 12px; padding: 10px 14px; margin: 0 0 12px; }
+.dip-copy { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 12px; }
+.dip-copy small { display: block; font-weight: 400; margin-top: 2px; }
+.dip-title { font-weight: 600; } .dip-sub { font-size: 13px; color: var(--muted); }
+.dip-ref { font-family: ui-monospace, monospace; font-size: 13px; color: var(--muted); }
+.dip-final { font-size: 13px; color: var(--muted); }
+.dip-pager { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; font-size: 14px; color: var(--muted); }
+.dip-pager button { margin-left: 6px; }
+button.small.warn { color: var(--err); border-color: #f3c4c4; }
+button.small.warn:hover, button.small.warn:focus-visible { background: var(--err-bg); }
+a.button-link { display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border-radius: 8px; font-weight: 600;
+                background: var(--navy); color: #fff; text-decoration: none; }
