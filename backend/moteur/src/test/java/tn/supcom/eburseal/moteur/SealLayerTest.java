@@ -54,7 +54,7 @@ class SealLayerTest {
         Graphics2D g = image.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         g.setColor(new Color(25, 25, 35));
-        g.setFont(new Font(Font.SERIF, Font.PLAIN, 60));
+        g.setFont(TestFonts.serif(Font.PLAIN, 60));
         String[] lines = {"REPUBLIQUE DE COTE D'IVOIRE", "DIPLOME D'INGENIEUR", "Licence en Informatique", "Delivre le 15 juillet 2026"};
         for (int i = 0; i < lines.length; i++) {
             g.drawString(lines[i], 150, 300 + i * 250);
