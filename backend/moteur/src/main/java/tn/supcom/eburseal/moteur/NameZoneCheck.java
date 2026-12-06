@@ -31,7 +31,7 @@ import java.util.Objects;
  *       he can measure the original name's profile himself (the name is printed in clear) and pad
  *       the strips of his own name with faint marks until the one-dimensional profile matches.
  *       A two-dimensional grid would resist better but needs more bytes than the seal has left
- *       (the largest version 2 seal leaves 3 spare bytes in its 4 codewords).</li>
+ *       (the largest seal leaves 3 spare bytes in its 4 codewords).</li>
  * </ul>
  */
 public final class NameZoneCheck {
