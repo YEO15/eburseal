@@ -36,19 +36,21 @@ public final class DctEngine implements DissimulationEngine {
 
     @Override
     public SealedDocument seal(DocumentImage page, IssuedDiploma diploma, String copyId,
-                               InstitutionKeys keys) throws InterruptedException {
+                               InstitutionKeys keys, NameZone nameZone) throws InterruptedException {
         Objects.requireNonNull(page, "page");
         Objects.requireNonNull(diploma, "diploma");
         Objects.requireNonNull(keys, "keys");
+        Objects.requireNonNull(nameZone, "nameZone");
         if (copyId == null || !COPY_ID.matcher(copyId).matches()) {
             throw new IllegalArgumentException("copyId must be 16 lowercase hex characters");
         }
         if (!diploma.institution().equals(keys.institution()) || !diploma.kid().equals(keys.kid())) {
             throw new IllegalArgumentException("the diploma does not belong to these keys");
         }
+        byte[] nameCheck = NameZoneCheck.measure(page, nameZone);      // on the page as composed
         LumaBlocks blocks = LumaBlocks.of(page);
         try {
-            seal.write(blocks, SealLayer.order(platformKeys, blocks), diploma);
+            seal.write(blocks, SealLayer.order(platformKeys, blocks), diploma, nameCheck);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("seal cryptography unavailable", e);   // server fault, not the caller's
         }
@@ -60,9 +62,9 @@ public final class DctEngine implements DissimulationEngine {
         Objects.requireNonNull(photo, "photo");
         Objects.requireNonNull(keys, "keys");
         LumaBlocks blocks = LumaBlocks.of(photo);
-        Optional<IssuedDiploma> found;
+        Optional<SealCodec.Content> found;
         try {
-            found = seal.read(blocks, SealLayer.order(platformKeys, blocks));
+            found = seal.readContent(blocks, SealLayer.order(platformKeys, blocks));
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("seal cryptography unavailable", e);   // never hidden as "no seal"
         }
@@ -70,6 +72,8 @@ public final class DctEngine implements DissimulationEngine {
             return Extraction.unreadable();
         }
         // Until task 6, a decoded seal is what proves the blocks lined up.
-        return new Extraction(true, found, MarkReading.UNREADABLE, Optional.empty());
+        MarkReading name = found.get().nameCheck()
+                .map(check -> NameZoneCheck.compare(photo, check)).orElse(MarkReading.UNREADABLE);
+        return new Extraction(true, Optional.of(found.get().diploma()), MarkReading.UNREADABLE, Optional.empty(), name);
     }
 }
