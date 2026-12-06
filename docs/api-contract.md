@@ -1,11 +1,11 @@
-# Contrat des routes du moteur (lot B) — v5.1 du 05/12/2026
+# Contrat des routes du moteur (lot B) — v5.2 du 06/12/2026
 
 Validé par OUATTARA (front, lot A) et YEO (moteur et routes, lot B). Toute modification passe par une PR relue par l'autre.
 
 ## Règles communes
 - Erreurs : `application/problem+json` générique (C2), jamais de détail interne.
 - `503` + `Retry-After` si le moteur est occupé (tâche 27) ; `429` si une limite de débit est dépassée.
-- CORS : origines `https://www.eburseal.me` et `https://eburseal.me` (règle de la tâche 17) ; en-têtes exposés : `Location`, `Diploma-Id`, `Copy-Id`.
+- CORS : origines `https://www.eburseal.me` et `https://eburseal.me` (règle de la tâche 17) ; en-têtes exposés : `Location`, `Diploma-Id`, `Copy-Id`, sur **toutes** les réponses, erreurs comprises (le filtre ne dépend que de l'origine, pas du code : le `Diploma-Id` du `409` doublon est donc lisible par le front).
 - `holderId` (matricule) n'est **jamais stocké ni journalisé** : le serveur calcule
   `holderRef = HMAC-SHA256(clé plateforme, établissement || matricule normalisé)`
   (normalisation : Unicode NFKC, suppression des espaces, majuscules ; les tirets et autres
@@ -37,8 +37,14 @@ Réponse `201`, `application/pdf` : même diplôme, **nouvelle empreinte** ; en-
 Le serveur garde la page scellée sans empreinte, **chiffrée**, jamais servie (SR-DIM-07).
 Erreurs : `404` (inconnu **ou** autre établissement, même réponse), `409` (diplôme révoqué).
 
-## 3. Liste — `GET /api/diplomas?page=0&size=20&q=...` (ISSUER ; son établissement seulement)
-`q` : recherche dans l'intitulé, ou matricule exact (le serveur compare le HMAC du matricule saisi).
+## 3. Liste — `GET /api/diplomas?page=0&size=20&state=...&q=...` (ISSUER ou INSTITUTION_ADMIN ; son établissement seulement)
+INSTITUTION_ADMIN y a accès **en lecture seule** ; nouvelle copie (2), relecture (4) et révocation (5) restent réservées à ISSUER (`403` sinon).
+- `state` (facultatif) : `valid` (non révoqués) ou `revoked` ; absent : tous. Autre valeur : `400`.
+- `q` (facultatif, 1 à 64 caractères) : le résultat est la **réunion** de trois recherches, parce qu'une même saisie peut être plusieurs choses (un matricule `20260001` est aussi 8 caractères hexadécimaux) :
+  - intitulé contenant `q` (sans tenir compte de la casse) ;
+  - matricule exact (le serveur compare le HMAC du matricule saisi, normalisé comme à l'émission) ;
+  - référence : si `q`, mis en minuscules, a la forme `[0-9a-f-]{8,36}`, diplômes dont le `diplomaId` **commence** par `q` (c'est ce qu'affichent le rapport d'émission et l'écran).
+- `total` : nombre de diplômes après filtres (`state`, `q`) ; `counts` : toujours ceux de l'établissement entier.
 ```json
 {"items":[{"diplomaId":"…","title":"Licence","year":2026,"issuedAt":"…","revokedAt":null,"copies":3}],
  "page":0,"size":20,"total":137,
