@@ -97,4 +97,46 @@ class DiplomaComposerTest {
         assertTrue(jpeg.length < 300_000, "small enough for a screen: " + jpeg.length);
         assertEquals(DiplomaComposer.PREVIEW_WIDTH, DiplomaComposer.reduced(page).getWidth());
     }
+
+    /**
+     * Every pixel that changes when the name changes lies inside nameLine(): short, long (shrunk),
+     * accented names, centred or not. So the engine's name check covers whatever name is printed.
+     */
+    @Test
+    void theNameLineHoldsEveryName() {
+        String[] names = {"YAO Ali", "N'GUESSAN Kouadio Ange", "ÉLÉONORE Gbêhi Ŋgoran",
+                "KOUASSI N'GUESSAN Ange-Emmanuel Marie-Joséphine Akissi Adjoua"};
+        TemplateLayout standard = TemplateLayout.standard();
+        java.util.Map<TemplateLayout.Field, TemplateLayout.Position> moved = new java.util.EnumMap<>(TemplateLayout.Field.class);
+        moved.putAll(standard.fields());
+        moved.put(TemplateLayout.Field.NAME, new TemplateLayout.Position(0.30, 0.55, true));
+        for (TemplateLayout layout : new TemplateLayout[] {standard, new TemplateLayout(moved)}) {
+            BufferedImage background = blank();
+            DiplomaComposer.NameLine line = COMPOSER.nameLine(layout, background.getWidth(), background.getHeight());
+            int left = (int) Math.floor(line.x() * background.getWidth());
+            int top = (int) Math.floor(line.y() * background.getHeight());
+            int right = (int) Math.ceil((line.x() + line.width()) * background.getWidth());
+            int bottom = (int) Math.ceil((line.y() + line.height()) * background.getHeight());
+            BufferedImage reference = COMPOSER.compose(background, layout, withName("YA Li"));
+            for (String name : names) {
+                BufferedImage page = COMPOSER.compose(background, layout, withName(name));
+                int inside = 0;
+                for (int y = 0; y < page.getHeight(); y++) {
+                    for (int x = 0; x < page.getWidth(); x++) {
+                        if (page.getRGB(x, y) != reference.getRGB(x, y)) {
+                            assertTrue(x >= left && x < right && y >= top && y < bottom,
+                                    name + ": pixel " + x + "," + y + " outside the name line");
+                            inside++;
+                        }
+                    }
+                }
+                assertTrue(inside > 1000, name + " drew nothing");
+            }
+            assertTrue(line.height() < 0.08, "the line stays a line: " + line);
+        }
+    }
+
+    private static DiplomaText withName(String name) {
+        return new DiplomaText(name, TEXT.title(), TEXT.mention(), TEXT.issuedOn(), TEXT.holderId());
+    }
 }
