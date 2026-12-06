@@ -7,6 +7,8 @@
 import { readZip } from "./zip.js";
 
 export const MAX_ROWS = 2000;
+/** A list of graduates has a handful of columns; cells beyond this one are ignored. */
+const MAX_COLUMNS = 64;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 export async function readSheet(file) {
@@ -114,6 +116,11 @@ async function xlsx(buffer) {
         const row = [];
         for (const c of r.getElementsByTagName("c")) {
             const column = columnIndex(c.getAttribute("r") || "");
+            // A crafted cell such as r="ZZZZZZ1" would ask for an array of hundreds of millions of
+            // entries and freeze the tab: such cells are skipped.
+            if (column >= MAX_COLUMNS || (column < 0 && row.length >= MAX_COLUMNS)) {
+                continue;
+            }
             const type = c.getAttribute("t");
             const v = c.getElementsByTagName("v")[0];
             let value = "";
@@ -154,6 +161,9 @@ function columnIndex(reference) {
     const letters = /^[A-Z]+/.exec(reference);
     if (!letters) {
         return -1;
+    }
+    if (letters[0].length > 3) {                 // beyond XFD, the last column of Excel
+        return Number.MAX_SAFE_INTEGER;
     }
     let n = 0;
     for (const ch of letters[0]) {
