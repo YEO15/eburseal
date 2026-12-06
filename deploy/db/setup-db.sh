@@ -10,7 +10,7 @@
 # What it does:
 #  1. installs PostgreSQL (Ubuntu package: security updates by unattended-upgrades) and
 #     checks it listens on localhost only (never reachable from the Internet);
-#  2. creates the database "eburseal" and applies schema.sql + audit.sql + history.sql ONCE, as the owner;
+#  2. creates the database "eburseal" and applies schema.sql + audit.sql + history.sql + accounts.sql + institution-keys.sql ONCE, as the owner;
 #  3. least privilege: nobody but eburseal_app may connect, nobody may create objects;
 #  4. password of eburseal_app, first time (or on rotation): 32 random bytes, stored
 #       - in PostgreSQL as a SCRAM-SHA-256 verifier computed HERE: the clear password is
@@ -34,8 +34,11 @@ case "${2-}" in
     --rotate-password) ROTATE=1 ;;
     *) die "unknown option: $2" ;;
 esac
-JBOSS_HOME=${JBOSS_HOME:-/opt/wildfly}
+JBOSS_HOME=$(readlink -f "${JBOSS_HOME:-/opt/wildfly}")
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
+# Leave the caller's directory once every path is absolute: helpers run as another account
+# (postgres, wildfly) cannot enter /home/ubuntu, and GNU find then fails silently.
+cd /
 DB=eburseal
 APP_ROLE=eburseal_app
 JDBC_VERSION=42.7.7
@@ -74,6 +77,14 @@ if [ "$(pg -d "$DB" -c "SELECT to_regclass('public.revinfo') IS NOT NULL")" != t
     pg -d "$DB" -f - < "$REPO/deploy/db/history.sql"
     echo "history.sql applied"
 fi
+if [ "$(pg -d "$DB" -c "SELECT to_regclass('public.account') IS NOT NULL")" != t ]; then
+    pg -d "$DB" -f - < "$REPO/deploy/db/accounts.sql"
+    echo "accounts.sql applied (task 14): import the accounts with deploy/db/import-accounts.sh"
+fi
+if [ "$(pg -d "$DB" -c "SELECT to_regclass('public.institution_key') IS NOT NULL")" != t ]; then
+    pg -d "$DB" -f - < "$REPO/deploy/db/institution-keys.sql"
+    echo "institution-keys.sql applied (task 13)"
+fi
 
 step "3. Least privilege"
 pg -d "$DB" <<SQL
@@ -85,7 +96,7 @@ SQL
 echo "only $APP_ROLE may connect to $DB; no one may create objects in it"
 
 step "4. Password of $APP_ROLE"
-has_secret=$(runuser -u "$owner" -- "$JBOSS_HOME/bin/jboss-cli.sh" --connect \
+has_secret=$(runuser -u "$owner" -- "$JBOSS_HOME/bin/jboss-cli.sh" --connect --timeout=30000 \
     --command="/system-property=eburseal.db.password:read-resource" 2>/dev/null | grep -c '"outcome" => "success"' || true)
 if [ "$has_secret" = 1 ] && [ "$ROTATE" = 0 ]; then
     echo "kept (already in the credential store; --rotate-password to change it)"

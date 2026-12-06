@@ -6,6 +6,7 @@
   and refuses to start otherwise (fail-closed).
   Envers (history of diplomas): DiplomaRecord is @Audited; Revision is the revision entity
   (revinfo). Their tables (revinfo, diploma_aud) are validated like the others.
+  Task 14: accounts and institutions (deploy/db/accounts.sql) replace the users.txt file.
 -->
 <persistence xmlns="https://jakarta.ee/xml/ns/persistence"
              xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -17,6 +18,9 @@
         <class>tn.supcom.eburseal.persistence.DiplomaRecord</class>
         <class>tn.supcom.eburseal.persistence.Revision</class>
         <class>tn.supcom.eburseal.audit.AuditEvent</class>
+        <class>tn.supcom.eburseal.persistence.AccountRecord</class>
+        <class>tn.supcom.eburseal.persistence.InstitutionRecord</class>
+        <class>tn.supcom.eburseal.keys.InstitutionKeyRecord</class>
         <exclude-unlisted-classes>true</exclude-unlisted-classes>
         <properties>
             <property name="jakarta.persistence.schema-generation.database.action" value="none"/>

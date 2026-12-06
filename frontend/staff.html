@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>EburSeal — Espace professionnel</title>
+  <link rel="icon" type="image/png" href="/icon-192.png">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/staff.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">EburSeal</a>
+    <nav id="nav" aria-label="Menu" hidden></nav>
+    <span id="whoami" hidden></span>
+    <button type="button" id="logout" class="secondary" hidden>Se déconnecter</button>
+  </header>
+  <main>
+    <p id="notice" role="status" aria-live="polite" hidden></p>
+    <noscript><p class="notice error">Cette page nécessite JavaScript.</p></noscript>
+
+    <!-- One section per view; staff.js shows the one allowed for the role (the server checks again). -->
+    <section id="view-login" hidden>
+      <div class="auth-brand">
+        <a class="auth-logo" href="/"><img src="/icon-192.png" alt="" width="40" height="40"><span>EburSeal</span></a>
+        <div class="auth-pitch">
+          <h1>L'authenticité des diplômes, prouvée en quelques secondes.</h1>
+          <p>Émettez, protégez et faites vérifier vos diplômes en toute confiance.</p>
+        </div>
+      </div>
+      <div class="auth-panel">
+        <!-- No "name" attribute: even without JavaScript, the browser has nothing to submit. -->
+        <form id="login-form" novalidate>
+          <h2>Connexion</h2>
+          <p class="auth-sub">Accédez à votre espace.</p>
+          <label for="login-id">Identifiant</label>
+          <input id="login-id" type="text" autocomplete="username" maxlength="64" required
+                 spellcheck="false" autocapitalize="off">
+          <!-- The show / hide button sits next to the label, not inside the field: password
+               managers draw their own icon inside the field and would cover it. -->
+          <div class="field-head">
+            <label for="login-password">Mot de passe</label>
+            <button type="button" id="login-reveal" class="reveal" aria-pressed="false"
+                    aria-controls="login-password">Afficher</button>
+          </div>
+          <input id="login-password" type="password" autocomplete="current-password" maxlength="256" required>
+          <p id="login-message" role="status" aria-live="polite" hidden></p>
+          <button type="submit" id="login-submit">Se connecter</button>
+          <p class="auth-alt">Vous êtes un recruteur ? <a href="/">Vérifier un diplôme</a></p>
+        </form>
+      </div>
+    </section>
+
+    <section id="view-issuer" hidden>
+      <h2>Espace émetteur</h2>
+      <div id="issuer-slot"></div>
+    </section>
+
+    <section id="view-institution" hidden>
+      <h2>Gestion de l'établissement</h2>
+      <div id="institution-slot"></div>
+    </section>
+
+    <section id="view-admin" hidden>
+      <h2>Administration de la plateforme</h2>
+      <div id="admin-slot"></div>
+    </section>
+
+    <section id="view-audit" hidden>
+      <h2>Journal d'audit</h2>
+      <p>Contrôlez que l'historique des opérations n'a été ni modifié ni supprimé.</p>
+      <button type="button" id="audit-check">Vérifier l'intégrité</button>
+      <p id="audit-result" role="status" aria-live="polite" hidden></p>
+    </section>
+  </main>
+</body>
+</html>

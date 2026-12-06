@@ -18,6 +18,8 @@
 #     Existing keys are NEVER replaced: a new diploma key would make every issued diploma
 #     unverifiable (rotation = new kid + old public key in eburseal.diploma.previous).
 #     + eburseal.audit.key (${ENC::...}): HMAC key of the audit log (C1), also created once.
+#     + eburseal.keys.master (${ENC::...}): root of the institution keys (task 13): seals the
+#       keys stored in PostgreSQL and derives the platform keys. Created once, never replaced.
 #  4. optionally stores the keystore password as eburseal.tls.keystore.password (${ENC::...}),
 #     or the database password as eburseal.db.password (${ENC::...}).
 #
@@ -38,6 +40,10 @@ esac
 
 JBOSS_HOME=${JBOSS_HOME:-/opt/wildfly}
 HERE=$(cd "$(dirname "$0")" && pwd)
+JBOSS_HOME=$(readlink -f "$JBOSS_HOME")
+# Leave the caller's directory once every path is absolute: helpers run as another account
+# (postgres, wildfly) cannot enter /home/ubuntu, and GNU find then fails silently.
+cd /
 [ -x "$JBOSS_HOME/bin/jboss-cli.sh" ] || die "WildFly not found in $JBOSS_HOME"
 command -v openssl >/dev/null || die "openssl is required"
 
@@ -45,7 +51,7 @@ owner=$(stat -c %U "$JBOSS_HOME/standalone")
 as_owner() {
     if [ "$(id -u)" -eq 0 ] && [ "$owner" != root ]; then runuser -u "$owner" -- "$@"; else "$@"; fi
 }
-cli() { as_owner "$JBOSS_HOME/bin/jboss-cli.sh" --connect "$@"; }
+cli() { as_owner "$JBOSS_HOME/bin/jboss-cli.sh" --connect --timeout=30000 "$@"; }
 
 # Private work area for the temporary CLI files holding secrets.
 work=$(as_owner mktemp -d)
@@ -131,6 +137,16 @@ if has_property eburseal.audit.key; then
 else
     openssl rand 32 | b64url | add_encrypted_property eburseal.audit.key
     echo "eburseal.audit.key: CREATED (encrypted)"
+fi
+
+# Task 13: root of the institution keys. Created once, never replaced: a new one could no
+# longer open the keys already sealed in the database (every diploma would become unverifiable).
+echo "== Institution keys master"
+if has_property eburseal.keys.master; then
+    echo "eburseal.keys.master: kept"
+else
+    openssl rand 32 | b64url | add_encrypted_property eburseal.keys.master
+    echo "eburseal.keys.master: CREATED (encrypted) - it is in the nightly backup (task 23)"
 fi
 
 if [ "${1-}" = "--keystore-password-stdin" ]; then

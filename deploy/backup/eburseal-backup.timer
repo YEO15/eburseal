@@ -1,0 +1,12 @@
+# Task 23: every night between 02:30 and 03:00 (server time); a run missed while the server
+# was off is done at the next boot.
+[Unit]
+Description=Nightly EburSeal backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
