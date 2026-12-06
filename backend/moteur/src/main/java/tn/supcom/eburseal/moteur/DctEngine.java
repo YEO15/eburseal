@@ -1,0 +1,75 @@
+package tn.supcom.eburseal.moteur;
+
+import tn.supcom.eburseal.commun.IssuedDiploma;
+import tn.supcom.eburseal.commun.keys.InstitutionKeys;
+import tn.supcom.eburseal.commun.keys.KeyLookup;
+import tn.supcom.eburseal.commun.keys.PlatformKeys;
+
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.regex.Pattern;
+
+/**
+ * The DCT 8x8 engine. Layers in place: the seal (task 3).
+ *
+ * <p>Still to come: watermark (task 2), fingerprint (task 4) and re-alignment (task 6).
+ * Until then {@link #extract} reports the watermark {@link MarkReading#UNREADABLE} and no copy,
+ * so {@link VerdictPolicy} can never answer AUTHENTIC on an incomplete engine (fail-closed).
+ *
+ * <p>Stateless and thread-safe: the keys are fixed at construction, every call works on its
+ * own copy of the page.
+ */
+public final class DctEngine implements DissimulationEngine {
+
+    /** Fingerprint of a copy: 64 bits, 16 lowercase hex characters (API contract v4). */
+    private static final Pattern COPY_ID = Pattern.compile("[0-9a-f]{16}");
+
+    private final PlatformKeys platformKeys;
+    private final SealLayer seal;
+
+    public DctEngine(PlatformKeys platformKeys, SecureRandom random) {
+        this.platformKeys = Objects.requireNonNull(platformKeys, "platformKeys");
+        this.seal = new SealLayer(platformKeys, Objects.requireNonNull(random, "random"));
+    }
+
+    @Override
+    public SealedDocument seal(DocumentImage page, IssuedDiploma diploma, String copyId,
+                               InstitutionKeys keys) throws InterruptedException {
+        Objects.requireNonNull(page, "page");
+        Objects.requireNonNull(diploma, "diploma");
+        Objects.requireNonNull(keys, "keys");
+        if (copyId == null || !COPY_ID.matcher(copyId).matches()) {
+            throw new IllegalArgumentException("copyId must be 16 lowercase hex characters");
+        }
+        if (!diploma.institution().equals(keys.institution()) || !diploma.kid().equals(keys.kid())) {
+            throw new IllegalArgumentException("the diploma does not belong to these keys");
+        }
+        LumaBlocks blocks = LumaBlocks.of(page);
+        try {
+            seal.write(blocks, SealLayer.order(platformKeys, blocks), diploma);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("seal cryptography unavailable", e);   // server fault, not the caller's
+        }
+        return new SealedDocument(blocks.toImage(), diploma.diplomaId(), copyId);
+    }
+
+    @Override
+    public Extraction extract(DocumentImage photo, KeyLookup keys) throws InterruptedException {
+        Objects.requireNonNull(photo, "photo");
+        Objects.requireNonNull(keys, "keys");
+        LumaBlocks blocks = LumaBlocks.of(photo);
+        Optional<IssuedDiploma> found;
+        try {
+            found = seal.read(blocks, SealLayer.order(platformKeys, blocks));
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("seal cryptography unavailable", e);   // never hidden as "no seal"
+        }
+        if (found.isEmpty()) {
+            return Extraction.unreadable();
+        }
+        // Until task 6, a decoded seal is what proves the blocks lined up.
+        return new Extraction(true, found, MarkReading.UNREADABLE, Optional.empty());
+    }
+}
