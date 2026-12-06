@@ -210,7 +210,7 @@ export function el(tag, { text, className, ...attributes } = {}, ...children) {
  * An icon of /icons.svg (same origin: no external resource, nothing to allow in the CSP).
  * Decorative only: always placed next to a text, hidden from screen readers.
  */
-const ICON = /^[a-z-]{1,32}$/;
+const ICON = /^[a-z0-9-]{1,32}$/;
 const SVG = "http://www.w3.org/2000/svg";
 
 export function icon(name) {
