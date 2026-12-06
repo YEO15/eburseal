@@ -11,6 +11,7 @@ import { resetInstitutions, showInstitutions } from "./institutions.js";
 import { resetTeam, showTeam } from "./team.js";
 import { resetTemplate, showTemplate } from "./template.js";
 import { promotionSession, showPromotion } from "./promotion.js";
+import { resetDiplomas, showDiplomas } from "./diplomas.js";
 
 /** Views and the roles allowed to see them; the first allowed view is the role's home. */
 const VIEWS = {
@@ -19,12 +20,13 @@ const VIEWS = {
     issuer: ["ISSUER"],
     institution: ["INSTITUTION_ADMIN"],
     template: ["INSTITUTION_ADMIN"],
+    diplomas: ["ISSUER", "INSTITUTION_ADMIN"],
     admin: ["ADMINISTRATEUR"],
     audit: ["AUDITEUR"]
 };
-const LABELS = { issuer: "Émettre", institution: "Mon équipe", template: "Modèle de diplôme", admin: "Établissements",
+const LABELS = { issuer: "Émettre", institution: "Mon équipe", template: "Modèle de diplôme", diplomas: "Diplômes émis", admin: "Établissements",
     audit: "Audit" };
-const NAV_ICONS = { issuer: "certificate", institution: "users", template: "template", admin: "building",
+const NAV_ICONS = { issuer: "certificate", institution: "users", template: "template", diplomas: "list-check", admin: "building",
     audit: "shield-check" };
 /** What happens when a view is shown (data loaded each time: always the current state). */
 const ON_SHOW = {
@@ -32,7 +34,8 @@ const ON_SHOW = {
     admin: () => showInstitutions(notice),
     institution: () => showTeam(notice),
     template: () => showTemplate(notice),
-    issuer: () => showPromotion(notice)
+    issuer: () => showPromotion(notice),
+    diplomas: () => showDiplomas(notice)
 };
 let shownView = null;
 
@@ -116,6 +119,7 @@ onSessionChange((user, reason) => {
         resetInstitutions();                        // nothing of the previous session stays on screen
         resetTeam();
         resetTemplate();
+        resetDiplomas();
     }
     shownView = null;                               // the new session reloads its view
     renderHeader(user);
