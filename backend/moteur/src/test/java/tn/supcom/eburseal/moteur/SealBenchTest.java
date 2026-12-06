@@ -81,6 +81,8 @@ class SealBenchTest {
         int[] read = new int[ATTACKS.size()];
         int[] named = new int[ATTACKS.size()];
         int renamedSeen = 0;
+        int markedForged = 0;
+        int markedPresent = 0;
         long[] millis = new long[ATTACKS.size()];
         double minDb = Double.POSITIVE_INFINITY;
         double sumDb = 0;
@@ -114,9 +116,18 @@ class SealBenchTest {
             if (caught.seal().isPresent() && caught.nameZone() == MarkReading.ABSENT) {
                 renamedSeen++;
             }
+            // An honest holder's diploma with a stain, a stroke or a stamp across the name.
+            for (int m = 0; m < 3; m++) {
+                MarkReading marked = engine.extract(jpeg(jpeg(marked(sealed, m), 0.95f), 0.75f), NO_KEYS).nameZone();
+                markedForged += marked == MarkReading.ABSENT ? 1 : 0;
+                markedPresent += marked == MarkReading.PRESENT ? 1 : 0;
+            }
         }
 
-        String report = report(template, minDb, sumDb / PAGES, sealMillis / PAGES, read, named, millis, renamedSeen);
+        String report = report(template, minDb, sumDb / PAGES, sealMillis / PAGES, read, named, millis, renamedSeen)
+                + String.format(Locale.FRANCE, "Tache, trait de stylo ou tampon sur le vrai nom (%d cas) : "
+                + "falsifié %d (exigé : 0), nom reconnu %d, indéterminé %d.%n", 3 * PAGES, markedForged, markedPresent,
+                3 * PAGES - markedForged - markedPresent);
         Path out = Path.of("target", "bench", "seal-bench.md");
         Files.createDirectories(out.getParent());
         Files.writeString(out, report, StandardCharsets.UTF_8);
@@ -130,6 +141,7 @@ class SealBenchTest {
             }
         }
         assertTrue(renamedSeen == PAGES, "nom remplacé détecté : " + renamedSeen + " / " + PAGES);
+        assertTrue(markedForged == 0, "tache ou trait sur un vrai nom donné falsifié : " + markedForged);
     }
 
     // ------------------------------------------------------------------ pages
@@ -175,6 +187,35 @@ class SealBenchTest {
         double top = (height * 0.50 - size) / height;
         double bottom = (height * 0.50 + size * 0.35) / height;
         return new NameZone(0.08, top, 0.84, bottom - top);
+    }
+
+    /** A stain (0), a pen stroke (1) or a round stamp (2) across the name of an honest holder. */
+    private static DocumentImage marked(DocumentImage sealed, int kind) {
+        BufferedImage page = sealed.pixels();
+        BufferedImage out = new BufferedImage(page.getWidth(), page.getHeight(), BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = out.createGraphics();
+        g.drawImage(page, 0, 0, null);
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        int w = page.getWidth();
+        int y = (int) (page.getHeight() * 0.50);
+        switch (kind) {
+            case 0 -> {
+                g.setColor(new Color(150, 110, 60, 70));
+                g.fillOval(w * 2 / 5, y - w / 25, w / 6, w / 14);
+            }
+            case 1 -> {
+                g.setColor(new Color(30, 50, 160));
+                g.setStroke(new java.awt.BasicStroke(w / 900f));
+                g.drawLine(w / 4, y + w / 120, w * 3 / 5, y - w / 50);
+            }
+            default -> {
+                g.setColor(new Color(190, 30, 40, 120));
+                g.setStroke(new java.awt.BasicStroke(w / 500f));
+                g.drawOval(w * 3 / 5, y - w / 16, w / 10, w / 10);
+            }
+        }
+        g.dispose();
+        return new DocumentImage(out);
     }
 
     /** The sealed page with the name line wiped back to the template and another name printed. */

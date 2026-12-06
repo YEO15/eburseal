@@ -11,6 +11,7 @@ import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -57,6 +58,53 @@ class NameZoneCheckTest {
         for (String name : new String[] {"DIPLOME D'ARCHITECTE", "MASTER EN DROIT", "DIPLOME D'INGENIEUR EN CHEF", "DIPLOME"}) {
             assertEquals(MarkReading.ABSENT, NameZoneCheck.compare(SealBenchTest.jpeg(renamed(page, name), 0.75f), check), name);
         }
+    }
+
+    /**
+     * An honest holder's name with a coffee stain, a pen stroke or a round stamp across it: the
+     * check may hesitate (UNREADABLE, verdict UNDETERMINED) but never says ABSENT (FORGED).
+     */
+    @Test
+    void aStainOrAStrokeOnAnHonestNameIsNeverForged() {
+        DocumentImage page = SealLayerTest.page();
+        byte[] check = NameZoneCheck.measure(page, ZONE);
+        for (String mark : new String[] {"stain", "stroke", "stamp", "underline"}) {
+            BufferedImage marked = new BufferedImage(page.pixels().getWidth(), page.pixels().getHeight(), BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = marked.createGraphics();
+            g.drawImage(page.pixels(), 0, 0, null);
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            switch (mark) {
+                case "stain" -> {                       // coffee: a pale brown blot over a third of the name
+                    g.setColor(new Color(150, 110, 60, 70));
+                    g.fillOval(420, 470, 320, 130);
+                }
+                case "stroke" -> {                      // a blue ballpoint stroke across the line
+                    g.setColor(new Color(30, 50, 160));
+                    g.setStroke(new java.awt.BasicStroke(3f));
+                    g.drawLine(200, 560, 1100, 500);
+                }
+                case "stamp" -> {                       // a round red stamp half over the name
+                    g.setColor(new Color(190, 30, 40, 120));
+                    g.setStroke(new java.awt.BasicStroke(6f));
+                    g.drawOval(900, 440, 180, 180);
+                }
+                default -> {                            // a ruler line under the name
+                    g.setColor(new Color(40, 40, 40));
+                    g.setStroke(new java.awt.BasicStroke(2f));
+                    g.drawLine(150, 566, 1000, 566);
+                }
+            }
+            g.dispose();
+            MarkReading read = NameZoneCheck.compare(SealBenchTest.jpeg(new DocumentImage(marked), 0.85f), check);
+            assertNotEquals(MarkReading.ABSENT, read, mark);
+        }
+    }
+
+    /** The three answers by difference: up to 2 PRESENT, from 3.5 ABSENT, in between UNREADABLE. */
+    @Test
+    void aGreyZoneSeparatesPresentFromForged() {
+        assertTrue(NameZoneCheck.MAX_STRIP_DIFFERENCE < NameZoneCheck.MIN_FORGED_DIFFERENCE);
+        assertTrue(NameZoneCheck.MIN_FORGED_DIFFERENCE <= 4.0, "measured: another name is at 4.0 or more");
     }
 
     /** A page shifted by a few pixels (a re-aligned photo is never exact) still matches. */

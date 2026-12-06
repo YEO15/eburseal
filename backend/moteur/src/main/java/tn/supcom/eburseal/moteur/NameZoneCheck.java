@@ -18,9 +18,21 @@ import java.util.Objects;
  * every strip a little; another name moves ink between strips and changes some a lot. The photo
  * is compared at small shifts around the zone (re-alignment is never exact to the pixel).
  *
- * <p>Known limit: a change that keeps every strip's ink, such as an accent removed or a vowel
- * swapped for one of the same width (Fatoumata / Fatoumato), is not seen. It does not let anyone
- * use another person's diploma, which needs another name.
+ * <p>Three answers: PRESENT (difference up to {@value #MAX_STRIP_DIFFERENCE}), ABSENT (from
+ * {@value #MIN_FORGED_DIFFERENCE}, verdict FORGED) and, in between, UNREADABLE (verdict
+ * UNDETERMINED): a stain or a stroke across an honest name must never accuse its holder.
+ *
+ * <p>Known limits:
+ * <ul>
+ *   <li>a change that keeps every strip's ink, such as an accent removed or a vowel swapped for
+ *       one of the same width (Fatoumata / Fatoumato), is not seen; it does not let anyone use
+ *       another person's diploma, which needs another name;</li>
+ *   <li>the check stops a naive replacement, not an adaptive forger: holding the original page,
+ *       he can measure the original name's profile himself (the name is printed in clear) and pad
+ *       the strips of his own name with faint marks until the one-dimensional profile matches.
+ *       A two-dimensional grid would resist better but needs more bytes than the seal has left
+ *       (the largest version 2 seal leaves 3 spare bytes in its 4 codewords).</li>
+ * </ul>
  */
 public final class NameZoneCheck {
 
@@ -35,6 +47,13 @@ public final class NameZoneCheck {
      * Marie-Louise, Mariam / Marian), is at 4.0 or more.
      */
     static final double MAX_STRIP_DIFFERENCE = 2.0;
+    /**
+     * From this difference on, the name is ABSENT (verdict FORGED, which accuses the holder, so
+     * it needs clear evidence). Between {@link #MAX_STRIP_DIFFERENCE} and this value the zone is
+     * UNREADABLE (verdict UNDETERMINED): a coffee stain, a pen stroke or a stamp across an honest
+     * holder's name may land there, never on FORGED.
+     */
+    static final double MIN_FORGED_DIFFERENCE = 3.5;
     /** Shifts tried around the zone, in thousandths of the page width and height. */
     static final int SEARCH_X = 4;
     static final int SEARCH_Y = 4;
@@ -86,7 +105,11 @@ public final class NameZoneCheck {
             expected[i] = (stored[4 + i / 2] >> 4) & 0x0F;
             expected[i + 1] = stored[4 + i / 2] & 0x0F;
         }
-        return bestDistance(expected, photo, zone) <= MAX_STRIP_DIFFERENCE ? judge(expected) : MarkReading.ABSENT;
+        double distance = bestDistance(expected, photo, zone);
+        if (distance <= MAX_STRIP_DIFFERENCE) {
+            return judge(expected);
+        }
+        return distance >= MIN_FORGED_DIFFERENCE ? MarkReading.ABSENT : MarkReading.UNREADABLE;
     }
 
     private static MarkReading judge(int[] expected) {

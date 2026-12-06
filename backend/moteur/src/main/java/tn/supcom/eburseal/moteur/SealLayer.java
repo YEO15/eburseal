@@ -55,12 +55,7 @@ public final class SealLayer {
     }
 
     /** Hides {@code diploma} in {@code page} (modified in place). */
-    public void write(LumaBlocks page, int[] order, IssuedDiploma diploma)
-            throws GeneralSecurityException, InterruptedException {
-        write(page, order, diploma, null);
-    }
-
-    /** Hides {@code diploma} and the {@code nameCheck} of its page (version 2 seal). */
+    /** Hides {@code diploma} and the {@code nameCheck} of its page ({@link NameZoneCheck#measure}). */
     public void write(LumaBlocks page, int[] order, IssuedDiploma diploma, byte[] nameCheck)
             throws GeneralSecurityException, InterruptedException {
         checkRoom(page, order);
@@ -83,13 +78,8 @@ public final class SealLayer {
      * The diploma hidden in {@code page}, or empty if there is none, if it is damaged beyond
      * repair or if it was not made with this platform's keys. A broken server throws.
      */
-    public Optional<IssuedDiploma> read(LumaBlocks page, int[] order)
-            throws GeneralSecurityException, InterruptedException {
-        return readContent(page, order).map(SealCodec.Content::diploma);
-    }
-
-    /** The diploma and, for a version 2 seal, the name check. */
-    public Optional<SealCodec.Content> readContent(LumaBlocks page, int[] order)
+    /** The diploma and the name check hidden in the page, or empty. */
+    public Optional<SealCodec.Content> read(LumaBlocks page, int[] order)
             throws GeneralSecurityException, InterruptedException {
         if (order.length < RESERVED_BLOCKS || order.length != page.blocksX() * page.blocksY()) {
             return Optional.empty();                    // too small to hold a seal
@@ -109,7 +99,7 @@ public final class SealLayer {
             return Optional.empty();
         }
         Optional<byte[]> plain = cipher.decrypt(sealed.get());
-        return plain.isEmpty() ? Optional.empty() : SealCodec.decodeContent(plain.get());
+        return plain.isEmpty() ? Optional.empty() : SealCodec.decode(plain.get());
     }
 
     /** The 255 bytes of codeword {@code index}: each bit is the sign of its summed copies. */

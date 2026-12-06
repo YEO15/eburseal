@@ -64,7 +64,7 @@ public final class DctEngine implements DissimulationEngine {
         LumaBlocks blocks = LumaBlocks.of(photo);
         Optional<SealCodec.Content> found;
         try {
-            found = seal.readContent(blocks, SealLayer.order(platformKeys, blocks));
+            found = seal.read(blocks, SealLayer.order(platformKeys, blocks));
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("seal cryptography unavailable", e);   // never hidden as "no seal"
         }
@@ -72,8 +72,7 @@ public final class DctEngine implements DissimulationEngine {
             return Extraction.unreadable();
         }
         // Until task 6, a decoded seal is what proves the blocks lined up.
-        MarkReading name = found.get().nameCheck()
-                .map(check -> NameZoneCheck.compare(photo, check)).orElse(MarkReading.UNREADABLE);
+        MarkReading name = NameZoneCheck.compare(photo, found.get().nameCheck());
         return new Extraction(true, Optional.of(found.get().diploma()), MarkReading.UNREADABLE, Optional.empty(), name);
     }
 }

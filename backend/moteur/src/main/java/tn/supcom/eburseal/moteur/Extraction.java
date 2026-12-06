@@ -27,7 +27,7 @@ public record Extraction(boolean aligned, Optional<IssuedDiploma> seal,
         Objects.requireNonNull(nameZone, "nameZone");
     }
 
-    /** Without the name check (a seal made before it): the name zone is UNREADABLE, never AUTHENTIC. */
+    /** When the name zone was not judged (no seal read, for instance): UNREADABLE, never AUTHENTIC. */
     public Extraction(boolean aligned, Optional<IssuedDiploma> seal, MarkReading watermark, Optional<String> copyId) {
         this(aligned, seal, watermark, copyId, MarkReading.UNREADABLE);
     }
