@@ -2,6 +2,7 @@ package tn.supcom.eburseal.api;
 
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.inject.Inject;
+import jakarta.persistence.PersistenceException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
@@ -17,27 +18,65 @@ import tn.supcom.eburseal.audit.AuditLog;
 import tn.supcom.eburseal.audit.AuditOutcome;
 import tn.supcom.eburseal.commun.IssueRequest;
 import tn.supcom.eburseal.commun.IssuedDiploma;
+import tn.supcom.eburseal.commun.keys.InstitutionKeys;
+import tn.supcom.eburseal.crypto.DiplomaIssuer;
+import tn.supcom.eburseal.crypto.HolderRefs;
 import tn.supcom.eburseal.iam.AccessClaims;
+import tn.supcom.eburseal.imaging.BoundedImaging;
+import tn.supcom.eburseal.keys.KeyVault;
+import tn.supcom.eburseal.moteur.DiplomaPdf;
+import tn.supcom.eburseal.moteur.DocumentImage;
+import tn.supcom.eburseal.moteur.NameZone;
+import tn.supcom.eburseal.moteur.SealedDocument;
+import tn.supcom.eburseal.persistence.CopyRecord;
 import tn.supcom.eburseal.persistence.DiplomaAccess;
 import tn.supcom.eburseal.persistence.DiplomaRecord;
 import tn.supcom.eburseal.persistence.DiplomaRepository;
+import tn.supcom.eburseal.qr.VerificationQr;
 import tn.supcom.eburseal.security.AuthorizationFailureMapper;
 import tn.supcom.eburseal.security.BearerAuthenticationMechanism;
 import tn.supcom.eburseal.security.Roles;
+import tn.supcom.eburseal.template.DiplomaComposer;
+import tn.supcom.eburseal.template.DiplomaText;
+import tn.supcom.eburseal.template.TemplateService;
 
+import java.awt.image.BufferedImage;
 import java.net.URI;
 import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.HexFormat;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 /** Diplomas of an institution: reserved to its authenticated staff (ISSUER). */
 @Path("/diplomas")
 @RolesAllowed(Roles.ISSUER)
 public class DiplomaResource {
 
+    /** Media type of the sealed diploma (contract v5, section 1). */
+    static final String PDF = "application/pdf";
+
+    private static final SecureRandom RANDOM = new SecureRandom();
+
     @Inject
-    DiplomaKeys keys;
+    KeyVault vault;
+
+    @Inject
+    Engine engine;
+
+    @Inject
+    TemplateService templates;
+
+    @Inject
+    DiplomaComposer composer;
+
+    @Inject
+    VerificationQr qr;
+
+    @Inject
+    BoundedImaging imaging;
 
     @Inject
     DiplomaRepository repository;
@@ -48,34 +87,87 @@ public class DiplomaResource {
     @Context
     HttpServletRequest http;
 
+    /**
+     * Task 9 (contract v5.2, section 1): issues one diploma and returns it sealed, as a PDF.
+     *
+     * <ol>
+     *   <li>Strict body (C2): any malformed or refused field is a generic 400.</li>
+     *   <li>A2: the institution comes from the verified token, never from the body; its ACTIVE
+     *       key comes from the vault (unknown or suspended institution: 403).</li>
+     *   <li>The student number becomes holderRef (HMAC with a platform key) and is then forgotten;
+     *       the name is only drawn on the page: neither is stored, logged or signed.</li>
+     *   <li>Same holder, title and year already issued here (not revoked): 409 with its Diploma-Id.
+     *       No template yet: 409 without it.</li>
+     *   <li>Image work in ONE bounded job (task 27): template, QR code, then the seal (the QR code
+     *       first, or it would erase the marks under it), then the PDF.</li>
+     *   <li>B2 + C1: the diploma, its first copy and the audit entry are stored in one transaction
+     *       BEFORE the PDF is handed out; if any of them fails, nothing is returned.</li>
+     * </ol>
+     */
     @POST
     @Consumes(MediaType.APPLICATION_JSON)
-    @Produces(MediaType.APPLICATION_JSON)
-    public Response issue(String body) {
-        // C2: strict reading, a malformed body is a generic 400 (no internal details).
-        Optional<IssueRequest> request = JsonBodies.issueRequest(body);
+    @Produces({PDF, "application/problem+json"})
+    public Response issue(String body) throws GeneralSecurityException {
+        Optional<JsonBodies.Issuance> request = JsonBodies.issuance(body);
         if (request.isEmpty()) {
             return AuthorizationFailureMapper.problem(Response.Status.BAD_REQUEST).build();
         }
-        // A2: an issuer signs only for its own institution (taken from the verified token,
-        // never from the request body).
-        if (!DiplomaKeys.INSTITUTION.equals(callerInstitution())) {
+        String institution = callerInstitution();
+        Optional<InstitutionKeys> keys = institution == null ? Optional.empty() : vault.activeFor(institution);
+        if (keys.isEmpty()) {
             audit.tryRecord(AuditEventType.DIPLOMA_ISSUED, AuditOutcome.DENIED, AuditLog.actorOf(http), null, http);
             return AuthorizationFailureMapper.problem(Response.Status.FORBIDDEN).build();
         }
+        JsonBodies.Issuance r = request.get();
+        DiplomaText text;
+        IssueRequest signed;
         try {
-            IssuedDiploma diploma = keys.issuer().issue(request.get());
-            // B2: stored BEFORE being handed out; if storage fails, nothing is returned.
-            // A database failure (RuntimeException) is NOT caught here: GlobalExceptionMapper
-            // logs it with a correlationId and still answers a bare 500 (C2).
-            repository.save(DiplomaRecord.of(diploma, Instant.now()));
-            // C1, fail-closed: a diploma that could not be audited is not handed out.
-            audit.record(AuditEventType.DIPLOMA_ISSUED, AuditOutcome.SUCCESS, AuditLog.actorOf(http),
-                    diploma.diplomaId(), http);
-            return Response.created(URI.create("diplomas/" + diploma.diplomaId())).entity(diploma).build();
-        } catch (GeneralSecurityException e) {
-            return AuthorizationFailureMapper.problem(Response.Status.INTERNAL_SERVER_ERROR).build();
+            text = new DiplomaText(r.name(), r.title(), r.mention(), r.issuedOn(), Optional.of(r.holderId()));
+            String number = text.holderId().orElseThrow(() -> new IllegalArgumentException("holderId"));
+            signed = new IssueRequest(HolderRefs.of(vault.platform(), institution, number), text.title(), r.year());
+        } catch (IllegalArgumentException e) {
+            return AuthorizationFailureMapper.problem(Response.Status.BAD_REQUEST).build();
         }
+        Optional<UUID> existing = repository.findActiveDuplicate(institution, signed.holderRef(), signed.title(),
+                signed.year());
+        if (existing.isPresent()) {
+            return duplicate(existing.get());
+        }
+        Optional<TemplateService.Loaded> template = templates.load(institution);
+        if (template.isEmpty()) {
+            return AuthorizationFailureMapper.problem(Response.Status.CONFLICT).build();
+        }
+
+        IssuedDiploma diploma = DiplomaIssuer.issue(keys.get(), signed);
+        UUID id = UUID.fromString(diploma.diplomaId());
+        String copyId = newCopyId();
+        byte[] pdf = imaging.run(() -> {
+            BufferedImage page = TemplateService.page(composer, template.get(), text);
+            DiplomaComposer.NameLine line = composer.nameLine(template.get().layout(), page.getWidth(), page.getHeight());
+            BufferedImage stamped = qr.stamp(page, id).image();
+            SealedDocument sealed = engine.get().seal(new DocumentImage(stamped), diploma, copyId, keys.get(),
+                    new NameZone(line.x(), line.y(), line.width(), line.height()));
+            return DiplomaPdf.of(sealed.image());
+        });
+
+        Instant now = Instant.now();
+        try {
+            repository.saveIssued(DiplomaRecord.of(diploma, now), CopyRecord.of(copyId, id, now),
+                    AuditLog.actorOf(http), http);
+        } catch (PersistenceException e) {
+            // Two identical requests at the same time: the database refused the second one
+            // (diploma_one_per_holder_idx). Answer it as the duplicate it is; anything else propagates.
+            Optional<UUID> raced = repository.findActiveDuplicate(institution, signed.holderRef(), signed.title(),
+                    signed.year());
+            if (raced.isPresent()) {
+                return duplicate(raced.get());
+            }
+            throw e;
+        }
+        return Response.created(URI.create("diplomas/" + id)).type(PDF).entity(pdf)
+                .header("Diploma-Id", id.toString())
+                .header("Copy-Id", copyId)
+                .build();
     }
 
     /**
@@ -97,6 +189,20 @@ public class DiplomaResource {
         return Response.ok(Map.of(
                 "diploma", record.get().toDiploma(),
                 "revoked", record.get().revoked())).build();
+    }
+
+    /** 409 WITH the existing diploma's id: a duplicate, not a missing template (contract v5.1). */
+    private static Response duplicate(UUID existing) {
+        return AuthorizationFailureMapper.problem(Response.Status.CONFLICT)
+                .header("Diploma-Id", existing.toString())
+                .build();
+    }
+
+    /** Copy-Id: 64 random bits, 16 lowercase hex characters (contract v5, SR-DIM-06). */
+    static String newCopyId() {
+        byte[] bits = new byte[8];
+        RANDOM.nextBytes(bits);
+        return HexFormat.of().formatHex(bits);
     }
 
     /** Institution of the authenticated caller, from the verified token only; null if none. */

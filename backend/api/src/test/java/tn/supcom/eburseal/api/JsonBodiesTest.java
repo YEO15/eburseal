@@ -82,4 +82,42 @@ class JsonBodiesTest {
         assertTimeoutPreemptively(java.time.Duration.ofSeconds(1),
                 () -> assertTrue(JsonBodies.diploma(body).isEmpty()));
     }
+
+    private static final String VALID_ISSUANCE = "{\"name\":\"Awa Koné\",\"title\":\"Licence en Informatique\","
+            + "\"year\":2026,\"issuedOn\":\"2026-07-15\",\"holderId\":\"ETU-2026-0001\"}";
+
+    /** Task 9 (contract v5.2): the issuance body, with or without the optional mention. */
+    @Test
+    void issuanceIsReadWithOrWithoutMention() {
+        JsonBodies.Issuance plain = JsonBodies.issuance(VALID_ISSUANCE).orElseThrow();
+        assertEquals("Awa Koné", plain.name());
+        assertEquals(java.time.LocalDate.of(2026, 7, 15), plain.issuedOn());
+        assertEquals("ETU-2026-0001", plain.holderId());
+        assertTrue(plain.mention().isEmpty());
+        String withMention = VALID_ISSUANCE.replace("}", ",\"mention\":\"Très bien\"}");
+        assertEquals(java.util.Optional.of("Très bien"), JsonBodies.issuance(withMention).orElseThrow().mention());
+    }
+
+    /** Every malformed issuance body gives empty (then a generic 400), never an exception. */
+    @Test
+    void malformedIssuancesAreRefusedWithoutException() {
+        for (String body : new String[] {
+                null, "", "{", "[]", "null", "\"text\"",
+                VALID_ISSUANCE.replace(",\"holderId\":\"ETU-2026-0001\"", ""),        // holderId is required
+                VALID_ISSUANCE.replace("}", ",\"holderRef\":\"" + REF + "\"}"),       // unknown field
+                VALID_REQUEST,                                                         // the old body
+                VALID_ISSUANCE.replace("\"year\":2026", "\"year\":\"2026\""),         // wrong type
+                VALID_ISSUANCE.replace("\"year\":2026", "\"year\":2026.5"),           // not an integer
+                VALID_ISSUANCE.replace("\"year\":2026", "\"year\":1e99"),             // too large
+                VALID_ISSUANCE.replace("2026-07-15", "2026-7-15"),
+                VALID_ISSUANCE.replace("2026-07-15", "15/07/2026"),
+                VALID_ISSUANCE.replace("2026-07-15", "2026-02-30"),                   // no such day
+                VALID_ISSUANCE.replace("2026-07-15", "+2026-07-15"),
+                VALID_ISSUANCE.replace("}", ",\"mention\":null}"),                     // null is not a string
+                VALID_ISSUANCE.replace("}", ",\"name\":\"Eve\"}"),                     // duplicate key
+                VALID_ISSUANCE + "x",                                                  // trailing data
+        }) {
+            assertTrue(JsonBodies.issuance(body).isEmpty(), String.valueOf(body));
+        }
+    }
 }
