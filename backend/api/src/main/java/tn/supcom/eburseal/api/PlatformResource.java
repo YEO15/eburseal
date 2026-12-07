@@ -112,6 +112,34 @@ public class PlatformResource {
         }
     }
 
+    /**
+     * Creates or renews the institution's signing key (no body) → 200 {"institutionId", "kid",
+     * "retired"?}. ACTIVE institution only (409 otherwise, 404 unknown). The key itself never
+     * leaves the vault; the audit records who made which key id.
+     */
+    @POST
+    @Path("/{id}/key")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response rotateKey(@PathParam("id") String rawId) {
+        Optional<String> id = OnboardingRules.institutionId(rawId);
+        if (id.isEmpty()) {
+            return problem(Response.Status.BAD_REQUEST);
+        }
+        String actor = AuditLog.actorOf(http);
+        try {
+            Onboarding.Rotated rotated = onboarding.rotateKey(id.get());
+            audit.record(AuditEventType.KEY_ROTATION, AuditOutcome.SUCCESS, actor, rotated.kid(), http);
+            Map<String, Object> answer = new LinkedHashMap<>();
+            answer.put("institutionId", id.get());
+            answer.put("kid", rotated.kid());
+            rotated.retired().ifPresent(kid -> answer.put("retired", kid));
+            return Response.ok(answer).cacheControl(noStore()).build();
+        } catch (Onboarding.RefusedException e) {
+            audit.tryRecord(AuditEventType.KEY_ROTATION, AuditOutcome.DENIED, actor, target(id.get()), http);
+            return problem(e.reason() == Onboarding.Refusal.NOT_FOUND ? Response.Status.NOT_FOUND : Response.Status.CONFLICT);
+        }
+    }
+
     /** {"login"} → 201 with a new activation link for an administrator of this institution. */
     @POST
     @Path("/{id}/admins")

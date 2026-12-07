@@ -511,8 +511,10 @@ function stepIssue() {
                 if (UUID.test(existing)) {
                     throw new Duplicate(existing);
                 }
+                // Without Diploma-Id: no template, or no digital seal (signing key) for the institution.
                 queue.paused = true;
-                throw new Failure("le modèle de diplôme n'est plus disponible");
+                throw new Failure("émission impossible pour votre établissement pour l'instant : "
+                    + "contactez l'administrateur EburSeal");
             }
             throw new Failure(answer.status === 400 ? "refusée par le serveur : vérifiez cette ligne"
                 : "erreur du service");

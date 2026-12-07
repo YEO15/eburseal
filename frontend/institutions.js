@@ -25,6 +25,8 @@ let notice = null;
 let idEdited = false;
 
 /** Called by staff.js each time the view is shown. */
+const DAY = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+
 export function showInstitutions(noticeElement) {
     notice = noticeElement;
     load();
@@ -83,7 +85,7 @@ function pendingOf(institution) {
 function stateOf(institution) {
     const name = String(institution.name);
     const id = String(institution.institutionId);
-    return el("div", { className: "state" }, pill(institution.status),
+    return el("div", { className: "state" }, pill(institution.status), sealOf(institution),
         ...pendingOf(institution).map((p) => {
             const login = String(p.login);
             const state = invitationState(p);
@@ -102,6 +104,30 @@ function stateOf(institution) {
         }));
 }
 
+/**
+ * The institution's digital seal (its signing key): since when, or missing. Without it nothing
+ * can be issued: the platform administrator creates it here (an institution added by the account
+ * import has none; one added here gets it at once).
+ */
+function sealOf(institution) {
+    const kid = typeof institution.kid === "string" ? institution.kid : "";
+    const since = /-(\d{4})(\d{2})(\d{2})(?:-\d{1,3})?$/.exec(kid);
+    if (kid !== "") {
+        const date = since ? new Date(Date.UTC(+since[1], +since[2] - 1, +since[3])) : null;
+        return el("div", { className: "seal-state" }, icon("key"),
+            el("span", { text: date && !Number.isNaN(date.getTime())
+                ? "Cachet numérique depuis le " + DAY.format(date) : "Cachet numérique actif" }));
+    }
+    if (institution.status !== "ACTIVE") {
+        return el("div", { className: "seal-state" }, icon("key"), el("span", { text: "Aucun cachet numérique" }));
+    }
+    const name = String(institution.name);
+    const id = String(institution.institutionId);
+    return el("div", { className: "seal-state missing" }, icon("alert-triangle"),
+        el("span", { text: "Aucun cachet numérique : émission impossible" }),
+        linkButton("Créer le cachet", "Créer le cachet numérique de " + name, () => rotateKey(id, name, false)));
+}
+
 function linkButton(text, label, onClick) {
     const button = el("button", { type: "button", className: "link-button", "aria-label": label }, text);
     button.addEventListener("click", onClick);
@@ -112,10 +138,12 @@ function actionsFor(institution) {
     const name = String(institution.name);
     const id = String(institution.institutionId);
     if (institution.status === "ACTIVE") {
-        return [
-            action("user-plus", "Nouveau responsable", () => inviteAdmin(id, name)),
-            action("player-pause", "Suspendre", () => changeStatus(id, name, "SUSPENDED"))
-        ];
+        const actions = [action("user-plus", "Nouveau responsable", () => inviteAdmin(id, name))];
+        if (typeof institution.kid === "string" && institution.kid !== "") {
+            actions.push(action("key", "Renouveler le cachet", () => rotateKey(id, name, true)));
+        }
+        actions.push(action("player-pause", "Suspendre", () => changeStatus(id, name, "SUSPENDED")));
+        return actions;
     }
     return [action("player-play", "Réactiver", () => changeStatus(id, name, "ACTIVE"))];
 }
@@ -271,6 +299,35 @@ async function cancelInvitation(id, name, login, expired) {
     if (answer.ok) {
         clearLink(linkSlot);
         say(notice, "L'invitation de " + login + " a été retirée.", "ok");
+        load();
+    } else if (answer.status !== 401) {
+        say(notice, answer.message, "error");
+    }
+}
+
+/** Creates or renews the institution's digital seal (POST /platform/institutions/{id}/key). */
+async function rotateKey(id, name, renew) {
+    const confirmed = await ask(renew ? {
+        title: "Renouveler le cachet numérique de " + name + " ?",
+        text: "Les prochains diplômes seront scellés avec un nouveau cachet. Les diplômes déjà émis "
+            + "restent vérifiables. À faire chaque année, ou sans attendre si le cachet a pu être compromis.",
+        confirm: "Renouveler"
+    } : {
+        title: "Créer le cachet numérique de " + name + " ?",
+        text: "Il signera chaque diplôme émis par cet établissement. Il est gardé chiffré par EburSeal "
+            + "et ne quitte jamais la plateforme.",
+        confirm: "Créer le cachet"
+    });
+    if (confirmed === null) {
+        return;
+    }
+    const answer = await api("/platform/institutions/" + encodeURIComponent(id) + "/key", { method: "POST" });
+    if (answer.ok) {
+        say(notice, renew ? "Cachet de " + name + " renouvelé. L'ancien reste valable pour vérifier les diplômes déjà émis."
+            : "Cachet numérique de " + name + " créé : l'établissement peut émettre ses diplômes.", "ok");
+        load();
+    } else if (answer.status === 409) {
+        say(notice, name + " est suspendu : réactivez-le avant de créer ou renouveler son cachet.", "error");
         load();
     } else if (answer.status !== 401) {
         say(notice, answer.message, "error");

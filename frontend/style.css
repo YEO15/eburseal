@@ -442,3 +442,8 @@ button.small.warn { color: var(--err); border-color: #f3c4c4; }
 button.small.warn:hover, button.small.warn:focus-visible { background: var(--err-bg); }
 a.button-link { display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border-radius: 8px; font-weight: 600;
                 background: var(--navy); color: #fff; text-decoration: none; }
+
+/* Task 16: the institution's digital seal (signing key) in the institutions list */
+.seal-state { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); margin-top: 4px; }
+.seal-state.missing { color: var(--err); font-weight: 600; }
+.seal-state .link-button { margin-left: 4px; }

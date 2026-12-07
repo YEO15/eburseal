@@ -106,6 +106,22 @@ public class Onboarding {
         return new Created(institutionId, kid, activation);
     }
 
+    /** The new ACTIVE key of an institution and the key it replaces, if any. */
+    public record Rotated(String kid, Optional<String> retired) {
+    }
+
+    /**
+     * Creates the signing key of an ACTIVE institution, or renews it (the previous key is RETIRED:
+     * diplomas already issued stay verifiable). For an institution created outside onboarding
+     * (accounts imported by import-accounts.sh) and for a yearly or emergency rotation.
+     */
+    @Transactional(rollbackOn = RefusedException.class)
+    public Rotated rotateKey(String institutionId) throws RefusedException {
+        requireActive(institutionId);
+        Optional<String> previous = keys.activeKid(institutionId);
+        return new Rotated(keys.rotate(institutionId), previous);
+    }
+
     /** A new administrator for an existing, ACTIVE institution (the first one lost, or a second one). */
     @Transactional(rollbackOn = RefusedException.class)
     public Activation inviteAdmin(String institutionId, String login, String createdBy) throws RefusedException {
