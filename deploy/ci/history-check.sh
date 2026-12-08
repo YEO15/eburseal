@@ -34,7 +34,14 @@ n=$(sql "SELECT count(*) FROM diploma_aud a JOIN revinfo r ON r.rev = a.rev WHER
                          AND e.correlation_id = r.correlation_id AND e.actor = r.actor)")
 [ "$n" = 0 ] && pass "each creation revision matches a DIPLOMA_ISSUED audit entry (actor + correlation id)" \
              || fail "$n revision(s) with no matching audit entry"
-
+echo "== Revocation (task 11): dated in the history and linked to its audit entry"
+n=$(sql "SELECT count(*) FROM diploma_aud WHERE revtype = 1 AND revoked")
+[ "${n:-0}" -gt 0 ] && pass "$n revocation(s) in the history" || fail "no revocation in the history"
+n=$(sql "SELECT count(*) FROM diploma_aud a JOIN revinfo r ON r.rev = a.rev WHERE a.revtype = 1 AND a.revoked
+         AND (a.revoked_at IS NULL OR NOT EXISTS (SELECT 1 FROM audit_event e WHERE e.event_type = 'DIPLOMA_REVOKED'
+              AND e.correlation_id = r.correlation_id AND e.actor = r.actor))")
+[ "$n" = 0 ] && pass "each revocation is dated and matches a DIPLOMA_REVOKED audit entry" \
+             || fail "$n revocation(s) undated or without audit entry"
 # A plain "TRUNCATE revinfo" is already refused by the foreign key of diploma_aud, before any
 # trigger: the stronger attack "TRUNCATE revinfo CASCADE" (empties both tables) is tested instead.
 echo "== Append-only: the application account cannot rewrite history"

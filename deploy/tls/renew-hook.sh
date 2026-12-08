@@ -20,9 +20,12 @@
 # command line or in a log. Every step is logged to syslog (tag eburseal-tls).
 set -euo pipefail
 
-ENV_DIR=${ENV_DIR:-/opt/eburseal/env/prod}
-JBOSS_HOME=${JBOSS_HOME:-/opt/wildfly}
+ENV_DIR=$(readlink -f "${ENV_DIR:-/opt/eburseal/env/prod}")
+JBOSS_HOME=$(readlink -f "${JBOSS_HOME:-/opt/wildfly}")
 REPO=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
+# Leave the caller's directory once every path is absolute: helpers run as another account
+# (postgres, wildfly) cannot enter /home/ubuntu, and GNU find then fails silently.
+cd /
 LINEAGE=${RENEWED_LINEAGE:?RENEWED_LINEAGE not set (certbot sets it)}
 
 log() { echo "$*"; logger -t eburseal-tls -- "$*" 2>/dev/null || true; }
@@ -33,7 +36,7 @@ exec 9>/run/eburseal-tls.lock
 flock -n 9 || die "another renewal is running"
 
 owner=$(stat -c %U "$JBOSS_HOME/standalone") || die "WildFly not found in $JBOSS_HOME"
-cli() { runuser -u "$owner" -- "$JBOSS_HOME/bin/jboss-cli.sh" --connect "$@"; }
+cli() { runuser -u "$owner" -- "$JBOSS_HOME/bin/jboss-cli.sh" --connect --timeout=30000 "$@"; }
 prop() { { grep -E "^$2=" "$ENV_DIR/$1.properties" || true; } | head -1 | cut -d= -f2-; }
 
 ks=$(prop tls tls.keystore.path)

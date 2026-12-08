@@ -30,10 +30,14 @@
         <dependency-check.version>13.0.0</dependency-check.version>
         <!-- A2: Argon2id (lightweight API, no JCE provider registration) -->
         <bouncycastle.version>1.87</bouncycastle.version>
+        <!-- QR code of the verification link (task 21), Apache 2.0, pure Java, no AWT needed -->
+        <zxing.version>3.5.4</zxing.version>
         <!-- JSON-P implementation for unit tests only (WildFly provides it at runtime) -->
         <parsson.version>1.1.9</parsson.version>
         <!-- Hibernate Envers: annotations only at compile time (WildFly 42 provides it at runtime) -->
         <hibernate.version>7.2.4.Final</hibernate.version>
+        <!-- Task 1: PDF rasterization (SR-INT-02); keep on the latest 3.0.x bug-fix release -->
+        <pdfbox.version>3.0.8</pdfbox.version>
     </properties>
 
     <!-- Versions déclarées une seule fois ; chaque module choisit ce qu'il utilise -->
@@ -65,10 +69,20 @@
                 <version>${bouncycastle.version}</version>
             </dependency>
             <dependency>
+                <groupId>com.google.zxing</groupId>
+                <artifactId>core</artifactId>
+                <version>${zxing.version}</version>
+            </dependency>
+            <dependency>
                 <groupId>org.eclipse.parsson</groupId>
                 <artifactId>parsson</artifactId>
                 <version>${parsson.version}</version>
                 <scope>test</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.pdfbox</groupId>
+                <artifactId>pdfbox</artifactId>
+                <version>${pdfbox.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.hibernate.orm</groupId>

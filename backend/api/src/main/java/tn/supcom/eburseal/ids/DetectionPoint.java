@@ -29,6 +29,17 @@ public enum DetectionPoint {
     IE_MALFORMED_INPUT(AuditEventType.INPUT_REJECTED, null, Key.CLIENT, 10, Duration.ofMinutes(5)),
     /** Forged diplomas submitted in bulk to the public verification (fraud campaign). */
     FRAUD_FORGED_DIPLOMAS(AuditEventType.DIPLOMA_VERIFIED, AuditOutcome.FAILURE, Key.CLIENT, 5, Duration.ofMinutes(10)),
+    /**
+     * Inconclusive verifications in bulk (e.g. invented key ids, to avoid FRAUD_FORGED_DIPLOMAS).
+     * Higher threshold: a misconfigured server makes every verification UNDETERMINED, and must
+     * not block honest employers checking a few diplomas (that fault is logged as SEVERE).
+     */
+    FRAUD_UNVERIFIABLE_DIPLOMAS(AuditEventType.DIPLOMA_UNDETERMINED, null, Key.CLIENT, 20, Duration.ofMinutes(10)),
+    /**
+     * Task 21: unknown ids asked to the public registry (QR code page) from one client. A real
+     * QR code names an existing diploma: a series of misses is someone trying ids.
+     */
+    ENUM_REGISTRY(AuditEventType.REGISTRY_LOOKUP, AuditOutcome.FAILURE, Key.CLIENT, 10, Duration.ofMinutes(5)),
     /** HT: a decoy was touched. No honest user does that: one is enough. */
     HT_DECOY(AuditEventType.DECOY_TOUCHED, null, Key.CLIENT, 1, Duration.ofMinutes(1));
 

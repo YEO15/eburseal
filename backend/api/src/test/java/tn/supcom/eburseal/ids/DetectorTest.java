@@ -70,6 +70,16 @@ class DetectorTest {
     }
 
     @Test
+    void registryEnumerationIsCountedPerClientAndOnlyForMisses() {
+        AuditRecord miss = event(AuditEventType.REGISTRY_LOOKUP, AuditOutcome.FAILURE, "anonymous", CLIENT_A);
+        AuditRecord hit = event(AuditEventType.REGISTRY_LOOKUP, AuditOutcome.SUCCESS, "anonymous", CLIENT_A);
+        assertTrue(feed(30, hit).isEmpty());                                  // honest QR scans
+        assertTrue(feed(9, miss).isEmpty());
+        List<Detector.Alert> alerts = detector.observe(miss, T0.plusSeconds(9));
+        assertEquals(List.of(new Detector.Alert(DetectionPoint.ENUM_REGISTRY, "c:" + CLIENT_A)), alerts);
+    }
+
+    @Test
     void idorIsCountedPerAccountAndOnlyForRefusals() {
         AuditRecord denied = event(AuditEventType.DIPLOMA_READ, AuditOutcome.DENIED, "ci-esatic", CLIENT_A);
         AuditRecord allowed = event(AuditEventType.DIPLOMA_READ, AuditOutcome.SUCCESS, "ci-esatic", CLIENT_A);
@@ -97,6 +107,15 @@ class DetectorTest {
         AuditRecord forged = event(AuditEventType.DIPLOMA_VERIFIED, AuditOutcome.FAILURE, "anonymous", CLIENT_A);
         assertTrue(feed(100, ok).isEmpty());                                  // a busy employer
         assertEquals(DetectionPoint.FRAUD_FORGED_DIPLOMAS, feed(5, forged).get(0).point());
+    }
+
+    @Test
+    void inconclusiveVerificationsAreNotFraudButABulkOfThemIs() {
+        AuditRecord undetermined = event(AuditEventType.DIPLOMA_UNDETERMINED, AuditOutcome.FAILURE, "anonymous", CLIENT_A);
+        // A misconfigured server: an employer checking a few diplomas is never a suspect.
+        assertTrue(feed(19, undetermined).isEmpty());
+        // Invented key ids in bulk, to avoid the FORGED counter: caught by its own point.
+        assertEquals(DetectionPoint.FRAUD_UNVERIFIABLE_DIPLOMAS, feed(1, undetermined).get(0).point());
     }
 
     @Test

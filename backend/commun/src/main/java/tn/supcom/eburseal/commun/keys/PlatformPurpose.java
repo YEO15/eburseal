@@ -13,5 +13,11 @@ public enum PlatformPurpose {
     SYNC_PATTERN,
 
     /** Encryption of the seal's content (SR-DIM-03). */
-    SEAL_ENCRYPTION
+    SEAL_ENCRYPTION,
+
+    /**
+     * HMAC of the student number (contract v5, holderRef): the number itself is never stored.
+     * Added last: the other purposes keep their derivation (the vault derives by name).
+     */
+    HOLDER_REF
 }

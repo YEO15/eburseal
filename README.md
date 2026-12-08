@@ -51,7 +51,7 @@ par son vrai titulaire**.
 
 ```
 backend/     Projet Maven multi-modules : commun, crypto, moteur, banc, iam, api (WAR Jakarta EE 11, API REST sous /api)
-frontend/    Page de vérification statique (index.html, style.css, app.js), sans Node.js
+frontend/    Page de vérification statique (index.html, style.css, verify.js), sans Node.js
 deploy/      Scripts WildFly (jboss-cli) : hôtes, API, TLS 1.3, sécurité, secrets, base de données ;
              db/ (schema.sql, audit.sql, history.sql, setup-db.sh) ; tls/ (renouvellement du certificat) ;
              ci/ (tests d'intégration et d'attaque) ; deploy.sh (déploiement en une commande)

@@ -46,6 +46,9 @@ public class BearerAuthenticationMechanism implements HttpAuthenticationMechanis
     @Inject
     AuditLog audit;
 
+    @Inject
+    UserDirectory users;
+
     @Override
     public AuthenticationStatus validateRequest(HttpServletRequest request, HttpServletResponse response,
                                                 HttpMessageContext context) {
@@ -61,6 +64,9 @@ public class BearerAuthenticationMechanism implements HttpAuthenticationMechanis
         }
         try {
             AccessClaims claims = keys.tokens().verify(header.substring(PREFIX.length()).strip());
+            if (!stillAllowed(claims, users.find(claims.subject()).orElse(null))) {
+                return revoked(request, response, context, claims);
+            }
             request.setAttribute(CLAIMS_ATTRIBUTE, claims);
             return context.notifyContainerAboutLogin(new CallerPrincipal(claims.subject()), Set.of(claims.role()));
         } catch (InvalidTokenException e) {
@@ -76,6 +82,31 @@ public class BearerAuthenticationMechanism implements HttpAuthenticationMechanis
                 endpoint(request), request);
         response.setHeader("WWW-Authenticate", "Bearer error=\"invalid_token\"");
         return context.responseUnauthorized();   // body: WEB-INF/errors/401.json (web.xml)
+    }
+
+    /**
+     * Task 16, immediate revocation: a valid token is honoured only while its account still
+     * exists, is ACTIVE, has the same role and the same institution, and that institution is
+     * ACTIVE (UserDirectory applies the same rules as at login). A disabled issuer or a
+     * suspended institution loses access at the next request, not when the token expires.
+     */
+    static boolean stillAllowed(AccessClaims claims, UserDirectory.Account account) {
+        return account != null
+                && account.login().equals(claims.subject())
+                && account.role().equals(claims.role())
+                && account.institution().equals(claims.institution());
+    }
+
+    /**
+     * The token is authentic (its subject can be trusted as actor) but no longer honoured:
+     * ACCESS_DENIED rather than TOKEN_REJECTED, which is for forged tokens.
+     */
+    private AuthenticationStatus revoked(HttpServletRequest request, HttpServletResponse response,
+                                         HttpMessageContext context, AccessClaims claims) {
+        audit.tryRecord(AuditEventType.ACCESS_DENIED, AuditOutcome.DENIED, claims.subject(),
+                endpoint(request), request);
+        response.setHeader("WWW-Authenticate", "Bearer error=\"invalid_token\"");
+        return context.responseUnauthorized();
     }
 
     /** "METHOD:/path" inside the API, e.g. "POST:/api/diplomas" (whitelisted by the audit log). */

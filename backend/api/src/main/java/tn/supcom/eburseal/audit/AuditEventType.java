@@ -18,6 +18,12 @@ public enum AuditEventType {
     DIPLOMA_READ,
     /** Public verification: SUCCESS = AUTHENTIC, FAILURE = FORGED. */
     DIPLOMA_VERIFIED,
+    /**
+     * Public verification that could not conclude (UNDETERMINED: unknown key, unreadable input,
+     * server unable to verify). Kept apart from DIPLOMA_VERIFIED FAILURE so that a server-side
+     * fault never makes honest employers look like a fraud campaign.
+     */
+    DIPLOMA_UNDETERMINED,
     /** An auditor checked the integrity of this log. */
     AUDIT_CHECKED,
     /** Request body refused as malformed (400): fuzzing, injection attempts. */
@@ -30,5 +36,19 @@ public enum AuditEventType {
      * Privilege elevation (role change of an account). Reserved: roles are changed offline
      * today (AccountTool + users file); the future admin endpoint must write this event.
      */
-    PRIVILEGE_CHANGE
+    PRIVILEGE_CHANGE,
+    /** Task 21: public page of a diploma (QR code). FAILURE: unknown id (possible enumeration). */
+    REGISTRY_LOOKUP,
+    /** Task 21: an institution's diploma template (background or layout) changed. */
+    TEMPLATE_CHANGE,
+    /**
+     * Task 16: an institution's signing key created or renewed by the platform administrator
+     * (target: the new key id). The previous key is RETIRED: still trusted for verification.
+     */
+    KEY_ROTATION,
+    /**
+     * Task 11: a diploma revoked by its institution (SUCCESS, target: the diploma id), or a
+     * revocation refused for an unknown id or another institution's diploma (DENIED).
+     */
+    DIPLOMA_REVOKED
 }

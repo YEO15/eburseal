@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>EburSeal — Espace professionnel</title>
+  <link rel="icon" type="image/png" href="/icon-192.png">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/staff.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/"><img src="/icon-192.png" alt="" width="24" height="24"><span>EburSeal</span></a>
+    <nav id="nav" aria-label="Menu" hidden></nav>
+    <span id="whoami" hidden></span>
+    <button type="button" id="logout" class="secondary" hidden>Déconnexion</button>
+  </header>
+  <main>
+    <p id="notice" role="status" aria-live="polite" hidden></p>
+    <noscript><p class="notice error">Cette page nécessite JavaScript.</p></noscript>
+
+    <!-- One section per view; staff.js shows the one allowed for the role (the server checks again). -->
+    <section id="view-login" class="auth-view" hidden>
+      <div class="auth-brand">
+        <a class="auth-logo" href="/"><img src="/icon-192.png" alt="" width="40" height="40"><span>EburSeal</span></a>
+        <div class="auth-pitch">
+          <h1>L'authenticité des diplômes, prouvée en quelques secondes.</h1>
+          <p>Émettez, protégez et faites vérifier vos diplômes en toute confiance.</p>
+        </div>
+      </div>
+      <div class="auth-panel">
+        <!-- No "name" attribute: even without JavaScript, the browser has nothing to submit. -->
+        <form id="login-form" class="auth-form" novalidate>
+          <h2>Connexion</h2>
+          <p class="auth-sub">Accédez à votre espace.</p>
+          <label for="login-id">Identifiant</label>
+          <input id="login-id" type="text" autocomplete="username" maxlength="64" required
+                 spellcheck="false" autocapitalize="off">
+          <!-- The show / hide button sits next to the label, not inside the field: password
+               managers draw their own icon inside the field and would cover it. -->
+          <div class="field-head">
+            <label for="login-password">Mot de passe</label>
+            <button type="button" id="login-reveal" class="reveal" aria-pressed="false"
+                    aria-controls="login-password">Afficher</button>
+          </div>
+          <input id="login-password" type="password" autocomplete="current-password" maxlength="256" required>
+          <p id="login-message" role="status" aria-live="polite" hidden></p>
+          <button type="submit" id="login-submit" class="auth-submit">Se connecter</button>
+          <p class="auth-alt">Vous êtes un recruteur ? <a href="/">Vérifier un diplôme</a></p>
+        </form>
+      </div>
+    </section>
+
+    <!-- Task 19: opened from an invitation link (#/activation?token=...). The token is read once,
+         then removed from the address bar and from the history. -->
+    <section id="view-activation" class="auth-view" hidden>
+      <div class="auth-brand">
+        <a class="auth-logo" href="/"><img src="/icon-192.png" alt="" width="40" height="40"><span>EburSeal</span></a>
+        <div class="auth-pitch">
+          <h1>L'authenticité des diplômes, prouvée en quelques secondes.</h1>
+          <p>Émettez, protégez et faites vérifier vos diplômes en toute confiance.</p>
+        </div>
+      </div>
+      <div class="auth-panel">
+        <form id="activation-form" class="auth-form" novalidate>
+          <h2>Activez votre compte</h2>
+          <p class="auth-sub">Choisissez le mot de passe de votre espace.</p>
+          <div class="field-head">
+            <label for="activation-password">Nouveau mot de passe</label>
+            <button type="button" id="activation-reveal" class="reveal" aria-pressed="false"
+                    aria-controls="activation-password activation-confirm">Afficher</button>
+          </div>
+          <input id="activation-password" type="password" autocomplete="new-password" minlength="12" maxlength="256"
+                 required aria-describedby="activation-rule">
+          <p id="activation-rule" class="field-hint">12 caractères minimum.</p>
+          <label for="activation-confirm">Confirmez le mot de passe</label>
+          <input id="activation-confirm" type="password" autocomplete="new-password" maxlength="256" required>
+          <p id="activation-message" role="status" aria-live="polite" hidden></p>
+          <button type="submit" id="activation-submit" class="auth-submit">Activer mon compte</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Task 21: a whole promotion issued from the list of graduates (filled by promotion.js). -->
+    <section id="view-issuer" class="workspace" hidden>
+      <div class="page-head">
+        <div>
+          <h2>Émettre une promotion</h2>
+          <p class="page-sub">Votre liste de diplômés suffit : EburSeal remplit votre modèle, ajoute le QR de vérification et scelle chaque diplôme.</p>
+        </div>
+      </div>
+      <ol id="promo-steps" class="steps" aria-label="Étapes"></ol>
+      <input id="promo-file" type="file" accept=".xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+      <div id="promo-content"></div>
+    </section>
+
+    <!-- Task 20: the institution's administrator and his team (filled by team.js). -->
+    <section id="view-institution" class="workspace" hidden>
+      <div class="page-head">
+        <div>
+          <h2>Mon équipe</h2>
+          <p class="page-sub">Les personnes autorisées à émettre les diplômes de votre établissement</p>
+        </div>
+        <button type="button" id="team-invite" class="primary">Inviter une personne</button>
+      </div>
+      <div id="team-link"></div>
+      <div id="team-content"></div>
+    </section>
+
+    <!-- Task 21: the institution's diploma template (filled by template.js). -->
+    <section id="view-template" class="workspace" hidden>
+      <div class="page-head">
+        <div>
+          <h2>Modèle de diplôme</h2>
+          <p class="page-sub">Placez chaque information sur votre modèle. La police et la taille sont réglées pour vous.</p>
+        </div>
+        <button type="button" id="tpl-replace" class="ghost" hidden>Changer le fond</button>
+      </div>
+      <input id="tpl-file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" hidden>
+      <div id="tpl-content"></div>
+    </section>
+
+    <!-- Task 21: the diplomas issued by the institution (filled by diplomas.js). -->
+    <section id="view-diplomas" class="workspace" hidden>
+      <div class="page-head">
+        <div>
+          <h2>Diplômes émis</h2>
+          <p class="page-sub">Retrouvez un diplôme, remettez une nouvelle copie ou retirez-le.</p>
+        </div>
+      </div>
+      <div id="dip-content"></div>
+    </section>
+
+    <!-- Task 19: institutions, for the platform administrator (filled by institutions.js). -->
+    <section id="view-admin" class="workspace" hidden>
+      <div class="page-head">
+        <div>
+          <h2>Établissements</h2>
+          <p class="page-sub" id="inst-count"></p>
+        </div>
+        <button type="button" id="inst-add" class="primary">Ajouter un établissement</button>
+      </div>
+      <form id="inst-form" class="panel" novalidate hidden>
+        <h3>Nouvel établissement</h3>
+        <div class="form-grid">
+          <div>
+            <label for="inst-name">Nom complet</label>
+            <input id="inst-name" type="text" maxlength="120" required autocomplete="off">
+          </div>
+          <div>
+            <label for="inst-id">Identifiant court</label>
+            <input id="inst-id" type="text" maxlength="40" required autocomplete="off" spellcheck="false"
+                   autocapitalize="off" aria-describedby="inst-id-hint">
+            <p id="inst-id-hint" class="field-hint">Minuscules, chiffres et tirets.</p>
+          </div>
+          <div>
+            <label for="inst-admin">Identifiant du responsable</label>
+            <input id="inst-admin" type="text" maxlength="64" required autocomplete="off" spellcheck="false"
+                   autocapitalize="off">
+          </div>
+        </div>
+        <p id="inst-form-message" role="status" aria-live="polite" hidden></p>
+        <div class="actions">
+          <button type="submit" id="inst-create" class="primary">Créer</button>
+          <button type="button" id="inst-cancel" class="ghost">Annuler</button>
+        </div>
+      </form>
+      <div id="inst-link"></div>
+      <div id="inst-content"></div>
+    </section>
+
+    <section id="view-audit" hidden>
+      <h2>Journal d'audit</h2>
+      <p>Contrôlez que l'historique des opérations n'a été ni modifié ni supprimé.</p>
+      <button type="button" id="audit-check">Vérifier l'intégrité</button>
+      <p id="audit-result" role="status" aria-live="polite" hidden></p>
+    </section>
+  </main>
+
+  <!-- Confirmations and short questions (ui.js): native modal dialog, focus kept inside. -->
+  <dialog id="dialog" aria-labelledby="dialog-title" aria-describedby="dialog-text">
+    <form method="dialog" id="dialog-form" novalidate>
+      <h3 id="dialog-title"></h3>
+      <p id="dialog-text"></p>
+      <div id="dialog-field" hidden>
+        <label for="dialog-input" id="dialog-label"></label>
+        <input id="dialog-input" type="text" maxlength="64" autocomplete="off" spellcheck="false" autocapitalize="off">
+        <p id="dialog-error" class="field-error" role="alert" hidden></p>
+      </div>
+      <div class="actions">
+        <button type="submit" value="ok" id="dialog-ok" class="primary"></button>
+        <button type="submit" value="cancel" id="dialog-cancel" class="ghost" formnovalidate>Annuler</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

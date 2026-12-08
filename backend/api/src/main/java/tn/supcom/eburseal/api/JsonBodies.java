@@ -3,11 +3,9 @@ package tn.supcom.eburseal.api;
 import jakarta.json.Json;
 import jakarta.json.JsonConfig;
 import jakarta.json.JsonException;
-
 import jakarta.json.JsonObject;
 import jakarta.json.JsonReader;
 import jakarta.json.JsonReaderFactory;
-
 import jakarta.json.JsonValue.ValueType;
 import jakarta.json.stream.JsonParser;
 import jakarta.json.stream.JsonParser.Event;
@@ -15,6 +13,8 @@ import tn.supcom.eburseal.commun.IssueRequest;
 import tn.supcom.eburseal.commun.IssuedDiploma;
 
 import java.io.StringReader;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -39,6 +39,17 @@ final class JsonBodies {
             "holderRef", ValueType.STRING, "title", ValueType.STRING, "year", ValueType.NUMBER,
             "kid", ValueType.STRING, "signature", ValueType.STRING);
 
+    /** Contract v5.2, section 1: what an issuer sends to issue one diploma ("mention" is optional). */
+    record Issuance(String name, String title, Optional<String> mention, int year, LocalDate issuedOn,
+                    String holderId) {
+    }
+
+    private static final Map<String, ValueType> ISSUANCE_SCHEMA = Map.of(
+            "name", ValueType.STRING, "title", ValueType.STRING, "year", ValueType.NUMBER,
+            "issuedOn", ValueType.STRING, "holderId", ValueType.STRING);
+    private static final Map<String, ValueType> ISSUANCE_WITH_MENTION_SCHEMA =
+            withField(ISSUANCE_SCHEMA, "mention", ValueType.STRING);
+
     /** JSON-P reader that rejects duplicate keys, as in AuthResource and TokenService. */
     private static final JsonReaderFactory STRICT_JSON =
             Json.createReaderFactory(Map.of(JsonConfig.KEY_STRATEGY, JsonConfig.KeyStrategy.NONE));
@@ -49,6 +60,35 @@ final class JsonBodies {
     static Optional<IssueRequest> issueRequest(String body) {
         return object(body, REQUEST_SCHEMA).flatMap(json -> build(() -> new IssueRequest(
                 text(json, "holderRef"), text(json, "title"), integer(json, "year"))));
+    }
+
+    /** Task 15: a strict JSON object with exactly these string fields, as a map, or empty. */
+    static Optional<Map<String, String>> strings(String body, String... fields) {
+        Map<String, ValueType> schema = new java.util.HashMap<>();
+        for (String field : fields) {
+            schema.put(field, ValueType.STRING);
+        }
+        return object(body, schema).map(json -> {
+            Map<String, String> values = new java.util.HashMap<>();
+            for (String field : fields) {
+                values.put(field, json.getString(field));
+            }
+            return Map.copyOf(values);
+        });
+    }
+
+    /**
+     * Task 9: the issuance body, with exactly these fields (and "mention" or not), each of its
+     * type, the date as AAAA-MM-JJ. The values themselves are checked afterwards by DiplomaText
+     * and IssueRequest (letters, lengths, year range), which the resource answers with 400.
+     */
+    static Optional<Issuance> issuance(String body) {
+        return object(body, ISSUANCE_SCHEMA)
+                .or(() -> object(body, ISSUANCE_WITH_MENTION_SCHEMA))
+                .flatMap(json -> date(text(json, "issuedOn")).flatMap(issuedOn -> build(() -> new Issuance(
+                        text(json, "name"), text(json, "title"),
+                        json.containsKey("mention") ? Optional.of(text(json, "mention")) : Optional.empty(),
+                        integer(json, "year"), issuedOn, text(json, "holderId")))));
     }
 
     static Optional<IssuedDiploma> diploma(String body) {
@@ -115,6 +155,24 @@ final class JsonBodies {
         } catch (IllegalArgumentException | ArithmeticException e) {
             return Optional.empty();
         }
+    }
+
+    /** An ISO date of exactly 10 characters (no sign, no extended year), or empty. */
+    private static Optional<LocalDate> date(String value) {
+        if (value.length() != 10) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(LocalDate.parse(value));       // strict: 2026-02-30 is refused
+        } catch (DateTimeParseException e) {
+            return Optional.empty();
+        }
+    }
+
+    private static Map<String, ValueType> withField(Map<String, ValueType> schema, String field, ValueType type) {
+        Map<String, ValueType> copy = new java.util.HashMap<>(schema);
+        copy.put(field, type);
+        return Map.copyOf(copy);
     }
 
     /** Safe: object() already checked that this field is a JSON string. */

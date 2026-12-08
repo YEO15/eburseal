@@ -112,7 +112,7 @@ jobs:
           echo "PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
           BCPROV=$(ls ~/.m2/repository/org/bouncycastle/bcprov-jdk18on/*/bcprov-jdk18on-*.jar | head -1)
           CP="backend/iam/target/classes:$BCPROV"
-          for account in "ci-issuer ISSUER supcom" "ci-user UTILISATEUR" "ci-esatic ISSUER esatic" "ci-auditor AUDITEUR"; do
+          for account in "ci-issuer ISSUER supcom" "ci-user UTILISATEUR" "ci-esatic ISSUER esatic" "ci-auditor AUDITEUR" "ci-admin ADMINISTRATEUR"; do
             printf '%s\n' "$PASSWORD" | java -cp "$CP" tn.supcom.eburseal.iam.AccountTool \
               --password-stdin $account --append "$RUNNER_TEMP/users.txt"
           done
@@ -125,6 +125,13 @@ jobs:
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/schema.sql
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/audit.sql      # C1: append-only audit log
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/history.sql    # Envers: append-only diploma history
+          psql -v ON_ERROR_STOP=1 -q -f deploy/db/accounts.sql   # task 14: accounts and institutions
+          psql -v ON_ERROR_STOP=1 -q -f deploy/db/institution-keys.sql   # task 13: sealed institution keys
+          psql -v ON_ERROR_STOP=1 -q -f deploy/db/onboarding.sql   # task 15: activation links
+          psql -v ON_ERROR_STOP=1 -q -f deploy/db/templates.sql  # task 21: diploma templates
+          psql -v ON_ERROR_STOP=1 -q -f deploy/db/issuance.sql   # task 9: one diploma per holder, copies
+          psql -v ON_ERROR_STOP=1 -q -f deploy/db/revocation.sql # task 11: dated, final revocation
+          bash deploy/db/import-accounts.sh "$RUNNER_TEMP/users.txt"   # same script as in production
           DB_PASSWORD=$(openssl rand -hex 24)
           echo "::add-mask::$DB_PASSWORD"
           echo "DB_PASSWORD=$DB_PASSWORD" >> "$GITHUB_ENV"
@@ -141,8 +148,7 @@ jobs:
             "$W/bin/jboss-cli.sh" --connect --command=':read-attribute(name=server-state)' 2>/dev/null | grep -q running && break
             sleep 2
           done
-          echo "security.users.file=$RUNNER_TEMP/users.txt" > "$RUNNER_TEMP/security.properties"
-          "$W/bin/jboss-cli.sh" --connect --file=deploy/wildfly/cli/security.cli --properties="$RUNNER_TEMP/security.properties"
+          "$W/bin/jboss-cli.sh" --connect --file=deploy/wildfly/cli/security.cli
           # A3 : coffre de secrets + clés de signature (sans elles, l'API refuse de démarrer)
           # B2: the database password goes into the same credential store (stdin, encrypted)
           printf '%s' "$DB_PASSWORD" | JBOSS_HOME="$W" bash deploy/wildfly/secrets.sh --db-password-stdin
@@ -168,11 +174,66 @@ jobs:
             sleep 2
           done
           echo "Deployment timed out"; exit 1
+      - name: Institution ready to issue (task 16) — digital seal through the platform route, template
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        # supcom comes from import-accounts.sh, which cannot create a key: as in production, the
+        # platform administrator creates it through POST /platform/institutions/{id}/key.
+        run: bash deploy/ci/ci-setup.sh
       - name: Tests de bout en bout
         env:
           API: https://localhost:8443/api-1.0/api
           INSECURE: "1"   # certificat auto-signé du WildFly local de la CI uniquement
         run: bash deploy/ci/api-integration.sh
+      - name: Accounts in the database (task 14) — live changes, rules enforced by PostgreSQL
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        # Before the restart below: its 2 refused logins are then forgotten by the in-memory
+        # login throttle (20 failures per client), whose budget ids-check.sh uses entirely.
+        run: bash deploy/ci/accounts-check.sh
+      - name: Institution onboarding (task 15) — creation, single-use activation, suspension
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        # Also before the restart: 1 refused login and 3 rejected links, then forgotten.
+        run: bash deploy/ci/onboarding-check.sh
+      - name: Issuer accounts (task 16) — own institution only, immediate revocation
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        run: bash deploy/ci/staff-check.sh
+      - name: Public page of a diploma (task 21, QR code) — minimal data, revocation, rate limit
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        # Before the restart: it uses the whole per-client budget of the registry, then forgotten.
+        run: bash deploy/ci/registry-check.sh
+      - name: Diploma template (task 21) — upload, layout, previews, isolation, no name kept
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        # Before the restart: its refused requests (400) are then forgotten by the intrusion detector.
+        run: SERVER_LOG="$RUNNER_TEMP/wildfly.log" bash deploy/ci/template-check.sh
       - name: Persistance des clés (A3) — diplôme et jeton valides après redémarrage
         env:
           API: https://localhost:8443/api-1.0/api
@@ -202,6 +263,26 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: ci-${{ github.run_id }}
         run: bash deploy/ci/history-check.sh
+      - name: Backup (task 23) — encrypted archive, then restored into a separate database
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+          PGDATABASE: postgres
+          # pg_dump must be at least the server's version: use the service's own image.
+          PG_DUMP: docker run --rm -i --network host -e PGHOST -e PGUSER -e PGPASSWORD -e PGDATABASE postgres:17 pg_dump
+          PG_RESTORE: docker run --rm -i --network host -e PGHOST -e PGUSER -e PGPASSWORD postgres:17 pg_restore
+        run: |
+          sudo apt-get install -y -q age >/dev/null
+          W="$RUNNER_TEMP/wildfly-$WILDFLY_VERSION"
+          mkdir -p "$RUNNER_TEMP/backup-env" "$RUNNER_TEMP/backup-admin"
+          age-keygen -o "$RUNNER_TEMP/backup-admin/key.txt" 2>/dev/null
+          printf 'backup.recipient=%s\nbackup.dir=%s\n' "$(age-keygen -y "$RUNNER_TEMP/backup-admin/key.txt")" \
+              "$RUNNER_TEMP/backups" > "$RUNNER_TEMP/backup-env/backup.properties"
+          JBOSS_HOME="$W" bash deploy/backup/backup.sh "$RUNNER_TEMP/backup-env"
+          archive=$(ls -1t "$RUNNER_TEMP"/backups/eburseal-*.tar.age | head -1)
+          if grep -q 'ENC::' "$archive"; then echo "::error::backup is not encrypted"; exit 1; fi
+          bash deploy/backup/restore-check.sh "$archive" "$RUNNER_TEMP/backup-admin/key.txt"
       - name: Intrusion detection — each attack detected, audited, blocked, then released
         env:
           API: https://localhost:8443/api-1.0/api
@@ -246,6 +327,15 @@ jobs:
             echo "::error::External resource found"; fail=1
           fi
           exit $fail
+      - name: SHA3-224 of the login page = Java's (task 18, deploy/ci/sha3-check.html)
+        run: |
+          python3 -m http.server 8000 --bind 127.0.0.1 >/dev/null 2>&1 &
+          sleep 1
+          result=$(google-chrome --headless=new --disable-gpu --no-sandbox --virtual-time-budget=10000 \
+                     --dump-dom http://127.0.0.1:8000/deploy/ci/sha3-check.html \
+                   | grep -o '<pre id="result">[^<]*' | sed 's/.*>//')
+          echo "$result"
+          [[ $result == PASS* ]]
 
   secrets:
     name: Recherche de secrets (SR-TST-05)
