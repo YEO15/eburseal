@@ -61,6 +61,8 @@ KID=$(json kid <<<"$OUT")
 [[ "$KID" =~ ^$ID-[0-9]{8}$ ]] && pass "first key created ($KID)" || fail "unexpected kid: $KID"
 [ "$(sql "SELECT count(*) FROM institution_key WHERE institution_id = '$ID' AND status = 'ACTIVE'")" = 1 ] \
     && pass "one ACTIVE key in the database" || fail "no ACTIVE key"
+[ "$(sql "SELECT count(*) FROM audit_event WHERE event_type = 'KEY_ROTATION' AND outcome = 'SUCCESS' AND target = '$KID'")" = 1 ] \
+    && pass "first key audited (KEY_ROTATION $KID)" || fail "first key has no KEY_ROTATION entry"
 [ "$(sql "SELECT count(*) FROM account_activation WHERE login = '$ADMIN_LOGIN' AND token_hash = sha256(convert_to('$LINK', 'UTF8'))")" = 1 ] \
     && pass "only the SHA-256 of the link is stored" || fail "stored link does not match its hash"
 call GET /platform/institutions "" "$ADMIN"

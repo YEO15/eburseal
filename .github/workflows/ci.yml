@@ -172,6 +172,16 @@ jobs:
             sleep 2
           done
           echo "Deployment timed out"; exit 1
+      - name: Institution ready to issue (task 16) — digital seal through the platform route, template
+        env:
+          API: https://localhost:8443/api-1.0/api
+          INSECURE: "1"
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-${{ github.run_id }}
+        # supcom comes from import-accounts.sh, which cannot create a key: as in production, the
+        # platform administrator creates it through POST /platform/institutions/{id}/key.
+        run: bash deploy/ci/ci-setup.sh
       - name: Tests de bout en bout
         env:
           API: https://localhost:8443/api-1.0/api
