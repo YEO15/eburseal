@@ -41,7 +41,9 @@ grep -q "$holder" "$TMP/out" && fail "the holder is revealed" || pass "the holde
 grep -qi '^cache-control: no-store' "$TMP/headers" && pass "never cached" || fail "cacheable answer"
 
 echo "== Revocation shows at once"
-"${PSQL[@]}" -c "UPDATE diploma SET revoked = true WHERE diploma_id = '$id'"
+# Task 11: through the route, as an institution does it (the database also dates it).
+expect "revoked by its institution" 204 "$("${CURL[@]}" -X POST -o /dev/null -w '%{http_code}' \
+        -H "Authorization: Bearer $token" "$API/diplomas/$id/revocation")"
 lookup "$id" >/dev/null
 [ "$(jq -r .state "$TMP/out")" = REVOKED ] && pass "revoked diploma says so" || fail "revocation not shown"
 

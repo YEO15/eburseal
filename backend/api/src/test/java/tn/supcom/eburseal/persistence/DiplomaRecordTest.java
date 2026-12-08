@@ -28,6 +28,20 @@ class DiplomaRecordTest {
         assertEquals("supcom", record.institution());
     }
 
+    /** Task 11: a revocation is dated once and final; a second one changes nothing. */
+    @Test
+    void revocationIsDatedOnceAndFinal() {
+        DiplomaRecord record = DiplomaRecord.of(DIPLOMA, Instant.now());
+        assertTrue(record.revokedAt().isEmpty());
+        Instant first = Instant.parse("2026-12-01T09:30:00Z");
+        assertTrue(record.revoke(first));
+        assertTrue(record.revoked());
+        assertEquals(first, record.revokedAt().orElseThrow());
+        assertFalse(record.revoke(first.plusSeconds(3600)));
+        assertEquals(first, record.revokedAt().orElseThrow());
+        assertThrows(NullPointerException.class, () -> DiplomaRecord.of(DIPLOMA, Instant.now()).revoke(null));
+    }
+
     @Test
     void missingValuesAreRejected() {
         assertThrows(NullPointerException.class, () -> DiplomaRecord.of(null, Instant.now()));

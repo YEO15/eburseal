@@ -130,6 +130,7 @@ jobs:
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/onboarding.sql   # task 15: activation links
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/templates.sql  # task 21: diploma templates
           psql -v ON_ERROR_STOP=1 -q -f deploy/db/issuance.sql   # task 9: one diploma per holder, copies
+          psql -v ON_ERROR_STOP=1 -q -f deploy/db/revocation.sql # task 11: dated, final revocation
           bash deploy/db/import-accounts.sh "$RUNNER_TEMP/users.txt"   # same script as in production
           DB_PASSWORD=$(openssl rand -hex 24)
           echo "::add-mask::$DB_PASSWORD"

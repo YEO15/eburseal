@@ -45,5 +45,10 @@ public enum AuditEventType {
      * Task 16: an institution's signing key created or renewed by the platform administrator
      * (target: the new key id). The previous key is RETIRED: still trusted for verification.
      */
-    KEY_ROTATION
+    KEY_ROTATION,
+    /**
+     * Task 11: a diploma revoked by its institution (SUCCESS, target: the diploma id), or a
+     * revocation refused for an unknown id or another institution's diploma (DENIED).
+     */
+    DIPLOMA_REVOKED
 }

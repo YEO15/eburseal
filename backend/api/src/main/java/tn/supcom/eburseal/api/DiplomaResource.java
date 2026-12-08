@@ -200,7 +200,32 @@ public class DiplomaResource {
                 "diploma", record.get().toDiploma(),
                 "revoked", record.get().revoked())).build();
     }
-
+        /**
+     * Task 11 (contract v5.2, section 5): revokes a diploma of the caller's institution. No body.
+     *
+     * <ul>
+     *   <li>204 when revoked, and 204 again if it already was: idempotent, a retried request is
+     *       not an error, and the first date stays;</li>
+     *   <li>unknown id and another institution's diploma give the SAME 404 (no existence oracle),
+     *       audited DENIED (the intrusion detector sees an issuer trying other ids);</li>
+     *   <li>final and dated (revoked_at), enforced by the database whatever the account
+     *       (deploy/db/revocation.sql); Envers keeps the history, the audit log says who.</li>
+     * </ul>
+     */
+    @POST
+    @Path("/{id}/revocation")
+    public Response revoke(@PathParam("id") String rawId) {
+        Optional<UUID> id = DiplomaAccess.parseId(rawId);
+        String institution = callerInstitution();
+        DiplomaRepository.Revocation result = id.isEmpty() || institution == null
+                ? DiplomaRepository.Revocation.NOT_FOUND
+                : repository.revoke(id.get(), institution, AuditLog.actorOf(http), http);
+        if (result == DiplomaRepository.Revocation.NOT_FOUND) {
+            audit.tryRecord(AuditEventType.DIPLOMA_REVOKED, AuditOutcome.DENIED, AuditLog.actorOf(http), rawId, http);
+            return AuthorizationFailureMapper.problem(Response.Status.NOT_FOUND).build();
+        }
+        return Response.noContent().build();
+    } 
     /** 409 WITH the existing diploma's id: a duplicate, not a missing template (contract v5.1). */
     private static Response duplicate(UUID existing) {
         return AuthorizationFailureMapper.problem(Response.Status.CONFLICT)

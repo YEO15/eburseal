@@ -14,7 +14,6 @@ import tn.supcom.eburseal.upload.FileKind;
 import tn.supcom.eburseal.upload.ValidatedUpload;
 
 import java.awt.image.BufferedImage;
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.time.Instant;
 import java.util.Map;
@@ -32,11 +31,11 @@ class VerifyFileTest {
             "3f2b8c1e-9a4d-4c7b-8e2f-1a2b3c4d5e6f", "supcom", "ab".repeat(32),
             "Licence", 2026, "supcom-20261128", "A".repeat(86));
 
-    private static DiplomaRecord stored(boolean revoked) throws Exception {
+    private static DiplomaRecord stored(boolean revoked) {
         DiplomaRecord record = DiplomaRecord.of(DIPLOMA, Instant.parse("2026-07-15T10:00:00Z"));
-        Field field = DiplomaRecord.class.getDeclaredField("revoked");
-        field.setAccessible(true);
-        field.setBoolean(record, revoked);
+        if (revoked) {
+            record.revoke(Instant.parse("2026-12-01T09:30:00Z"));
+        }
         return record;
     }
 
@@ -70,7 +69,15 @@ class VerifyFileTest {
         assertEquals(Set.of("institution", "title", "year", "issuedAt"), diploma.keySet());
         assertEquals("SUP'COM", diploma.get("institution"));
         assertEquals("2026-07-15T10:00:00Z", diploma.get("issuedAt"));
-        assertNotNull(VerifyResource.fileAnswer(Verdict.REVOKED, stored(true), "SUP'COM").get("diploma"));
+    }
+
+    /** REVOKED: the diploma and the date of its revocation (task 11). */
+    @Test
+    void aRevokedAnswerGivesTheDate() {
+        Map<String, Object> answer = VerifyResource.fileAnswer(Verdict.REVOKED, stored(true), "SUP'COM");
+        assertEquals(Set.of("verdict", "diploma", "revokedAt"), answer.keySet());
+        assertEquals("2026-12-01T09:30:00Z", answer.get("revokedAt"));
+        assertNotNull(answer.get("diploma"));
     }
 
     /** FORGED or UNDETERMINED: the verdict alone, even if a diploma was found. */

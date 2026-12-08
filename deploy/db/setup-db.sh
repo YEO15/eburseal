@@ -97,6 +97,10 @@ if [ "$(pg -d "$DB" -c "SELECT to_regclass('public.diploma_copy') IS NOT NULL")"
     pg -d "$DB" -f - < "$REPO/deploy/db/issuance.sql"
     echo "issuance.sql applied (task 9: one diploma per holder, copies)"
 fi
+if [ "$(pg -d "$DB" -c "SELECT count(*) FROM information_schema.columns WHERE table_name = 'diploma' AND column_name = 'revoked_at'")" = 0 ]; then
+    pg -d "$DB" -f - < "$REPO/deploy/db/revocation.sql"
+    echo "revocation.sql applied (task 11: dated, final revocation)"
+fi
 
 step "3. Least privilege"
 pg -d "$DB" <<SQL
