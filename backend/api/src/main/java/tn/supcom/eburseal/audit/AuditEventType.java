@@ -40,5 +40,10 @@ public enum AuditEventType {
     /** Task 21: public page of a diploma (QR code). FAILURE: unknown id (possible enumeration). */
     REGISTRY_LOOKUP,
     /** Task 21: an institution's diploma template (background or layout) changed. */
-    TEMPLATE_CHANGE
+    TEMPLATE_CHANGE,
+    /**
+     * Task 16: an institution's signing key created or renewed by the platform administrator
+     * (target: the new key id). The previous key is RETIRED: still trusted for verification.
+     */
+    KEY_ROTATION
 }
