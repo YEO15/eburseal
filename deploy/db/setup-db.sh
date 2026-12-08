@@ -93,6 +93,10 @@ if [ "$(pg -d "$DB" -c "SELECT to_regclass('public.diploma_template') IS NOT NUL
     pg -d "$DB" -f - < "$REPO/deploy/db/templates.sql"
     echo "templates.sql applied (task 21: diploma templates)"
 fi
+if [ "$(pg -d "$DB" -c "SELECT to_regclass('public.diploma_copy') IS NOT NULL")" != t ]; then
+    pg -d "$DB" -f - < "$REPO/deploy/db/issuance.sql"
+    echo "issuance.sql applied (task 9: one diploma per holder, copies)"
+fi
 
 step "3. Least privilege"
 pg -d "$DB" <<SQL

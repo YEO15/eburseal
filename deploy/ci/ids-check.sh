@@ -61,8 +61,11 @@ AUDITOR=$(login ci-auditor)
 [ -n "$ISSUER" ] && [ -n "$ESATIC" ] && [ -n "$AUDITOR" ] || fail "test accounts cannot log in"
 
 echo "== Honest traffic below the thresholds is never blocked"
-diploma=$("${CURL[@]}" -X POST "$API/diplomas" -H 'Content-Type: application/json' -H "Authorization: Bearer $ISSUER" \
-          -d "{\"holderRef\":\"$(printf 'ab%.0s' $(seq 32))\",\"title\":\"Master\",\"year\":2026}")
+# Task 9: the answer is the sealed PDF; the signed diploma is read back by its Diploma-Id.
+issued=$("${CURL[@]}" -X POST "$API/diplomas" -H 'Content-Type: application/json' -H "Authorization: Bearer $ISSUER" \
+         -d '{"name":"Awa Koné","title":"Master","year":2026,"issuedOn":"2026-07-15","holderId":"CI-IDS-0001"}' \
+         -D - -o /dev/null | grep -i '^diploma-id:' | tr -d '\r' | awk '{print $2}')
+diploma=$("${CURL[@]}" "$API/diplomas/$issued" -H "Authorization: Bearer $ISSUER" | jq -c .diploma)
 ok=0
 for _ in $(seq 20); do   # an employer checking 20 genuine diplomas
     [ "$(status -X POST "$API/verify" -H 'Content-Type: application/json' --data-binary "$diploma")" = 200 ] && ok=$((ok + 1))

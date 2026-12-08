@@ -15,6 +15,9 @@ import tn.supcom.eburseal.audit.AuditLog;
 import tn.supcom.eburseal.audit.AuditOutcome;
 import tn.supcom.eburseal.commun.IssuedDiploma;
 import tn.supcom.eburseal.commun.Verdict;
+import tn.supcom.eburseal.commun.keys.VerificationKeys;
+import tn.supcom.eburseal.crypto.DiplomaVerifier;
+import tn.supcom.eburseal.keys.KeyVault;
 import tn.supcom.eburseal.security.AuthorizationFailureMapper;
 
 import java.util.Map;
@@ -32,6 +35,9 @@ public class VerifyResource {
 
     @Inject
     DiplomaKeys keys;
+
+    @Inject
+    KeyVault vault;
 
     @Inject
     AuditLog audit;
@@ -60,8 +66,23 @@ public class VerifyResource {
         return Response.ok(answer).build();
     }
 
-    /** The verdict only (package-private for unit tests). */
+    /** The verdict only (package-private for unit tests). A missing diploma stays UNDETERMINED. */
     Map<String, String> answer(IssuedDiploma diploma) {
-        return Map.of("verdict", keys.verifier().verify(diploma).name());
+        String kid = diploma == null ? null : diploma.kid();
+        return Map.of("verdict", verifierFor(kid).verify(diploma).name());
+    }
+
+    /**
+     * Task 9: diplomas are now signed with the institution keys of the vault (task 13), found by
+     * the kid of the diploma, whatever their status (a key RETIRED by a rotation still verifies
+     * what it signed). A kid the vault does not know falls back to the phase-1 keys; a kid
+     * unknown to both stays UNDETERMINED, never AUTHENTIC. The vault is absent only in the unit
+     * tests, which build this resource without CDI.
+     */
+    private DiplomaVerifier verifierFor(String kid) {
+        Optional<VerificationKeys> key = vault == null ? Optional.empty() : vault.lookup().byKid(kid);
+        return key.map(k -> new DiplomaVerifier(Map.of(k.kid(),
+                        new DiplomaVerifier.TrustedKey(k.institution(), k.publicKey()))))
+                .orElseGet(keys::verifier);
     }
 }

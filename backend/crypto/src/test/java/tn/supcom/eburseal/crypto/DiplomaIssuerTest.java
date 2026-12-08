@@ -84,4 +84,49 @@ class DiplomaIssuerTest {
     void missingRequestIsRejected() {
         assertThrows(NullPointerException.class, () -> issuer.issue(null));
     }
+
+    /** Keys of the vault (task 13): signing goes through sign(), the private key stays inside. */
+    private static tn.supcom.eburseal.commun.keys.InstitutionKeys vault(String institution, String kid,
+                                                                       java.security.PrivateKey key) {
+        return new tn.supcom.eburseal.commun.keys.InstitutionKeys() {
+            public String institution() { return institution; }
+            public String kid() { return kid; }
+            public byte[] sign(byte[] message) throws java.security.GeneralSecurityException {
+                java.security.Signature s = java.security.Signature.getInstance("Ed25519");
+                s.initSign(key);
+                s.update(message);
+                return s.sign();
+            }
+            public byte[] derive(tn.supcom.eburseal.commun.keys.InstitutionPurpose purpose, int length) {
+                throw new UnsupportedOperationException();
+            }
+        };
+    }
+
+    /** Task 9: a diploma signed through the vault is accepted by the existing verifier. */
+    @Test
+    void vaultSignatureIsTheSameAsTheDirectOne() throws Exception {
+        IssuedDiploma d = DiplomaIssuer.issue(vault("supcom", KID, supcomKeys.getPrivate()), REQUEST);
+        assertEquals("supcom", d.institution());
+        assertEquals(KID, d.kid());
+        assertTrue(verify(d, supcomKeys.getPublic()));
+        DiplomaVerifier verifier = new DiplomaVerifier(java.util.Map.of(
+                KID, new DiplomaVerifier.TrustedKey("supcom", supcomKeys.getPublic())));
+        assertEquals(tn.supcom.eburseal.commun.Verdict.AUTHENTIC, verifier.verify(d));
+    }
+
+    /** The institution and the kid come from the keys, never from the request. */
+    @Test
+    void vaultKeysDecideInstitutionAndKid() throws Exception {
+        IssuedDiploma d = DiplomaIssuer.issue(vault("esatic", "esatic-2026-01", supcomKeys.getPrivate()), REQUEST);
+        assertEquals("esatic", d.institution());
+        assertEquals("esatic-2026-01", d.kid());
+    }
+
+    @Test
+    void vaultIssueRefusesMissingArguments() {
+        assertThrows(NullPointerException.class, () -> DiplomaIssuer.issue(null, REQUEST));
+        assertThrows(NullPointerException.class,
+                () -> DiplomaIssuer.issue(vault("supcom", KID, supcomKeys.getPrivate()), null));
+    }
 }
