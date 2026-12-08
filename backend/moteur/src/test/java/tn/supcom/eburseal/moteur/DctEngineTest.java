@@ -5,9 +5,13 @@ import tn.supcom.eburseal.commun.IssuedDiploma;
 import tn.supcom.eburseal.commun.keys.InstitutionKeys;
 import tn.supcom.eburseal.commun.keys.InstitutionPurpose;
 import tn.supcom.eburseal.commun.keys.KeyLookup;
+import tn.supcom.eburseal.commun.keys.KeyStatus;
+import tn.supcom.eburseal.commun.keys.VerificationKeys;
 
 import java.awt.image.BufferedImage;
+import java.security.PublicKey;
 import java.security.SecureRandom;
+import java.util.Arrays;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -33,6 +37,24 @@ class DctEngineTest {
 
     static final InstitutionKeys SUPCOM = institution(DIPLOMA.institution(), DIPLOMA.kid());
 
+    /** Verification keys of {@code institution}; {@code seed} fixes its derived keys (0: those of SUPCOM). */
+    static KeyLookup lookup(String institution, int seed) {
+        VerificationKeys keys = new VerificationKeys() {
+            public String institution() { return institution; }
+            public String kid() { return DIPLOMA.kid(); }
+            public KeyStatus status() { return KeyStatus.ACTIVE; }
+            public PublicKey publicKey() { throw new UnsupportedOperationException(); }
+            public byte[] derive(InstitutionPurpose purpose, int length) {
+                byte[] key = new byte[length];
+                Arrays.fill(key, (byte) seed);
+                return key;
+            }
+        };
+        return kid -> kid.equals(DIPLOMA.kid()) ? Optional.of(keys) : Optional.empty();
+    }
+
+    static final KeyLookup SUPCOM_KEYS = lookup(DIPLOMA.institution(), 0);
+
     private final DctEngine engine = new DctEngine(SealLayerTest.keys(1), new SecureRandom());
 
     @Test
@@ -45,13 +67,28 @@ class DctEngineTest {
         assertEquals(Optional.of(DIPLOMA), read.seal());
     }
 
-    /** Fail-closed while tasks 2 and 4 are not merged: never PRESENT, so never AUTHENTIC. */
+    /** Task 2: the watermark of the institution named in the seal is found, even after JPEG 75. */
     @Test
-    void withoutWatermarkYetTheMarkIsNeverPresent() throws Exception {
+    void theWatermarkOfTheInstitutionIsPresent() throws Exception {
         SealedDocument sealed = engine.seal(SealLayerTest.page(), DIPLOMA, COPY, SUPCOM, NameZoneCheckTest.ZONE);
-        Extraction read = engine.extract(sealed.image(), NO_KEYS);
-        assertEquals(MarkReading.UNREADABLE, read.watermark());
-        assertEquals(Optional.empty(), read.copyId());
+        assertEquals(MarkReading.PRESENT, engine.extract(sealed.image(), SUPCOM_KEYS).watermark());
+        assertEquals(MarkReading.PRESENT, engine.extract(SealBenchTest.jpeg(sealed.image(), 0.75f), SUPCOM_KEYS).watermark());
+        assertEquals(Optional.empty(), engine.extract(sealed.image(), SUPCOM_KEYS).copyId());    // task 4
+    }
+
+    /** Same kid, other secret: the pattern is not there, ABSENT (the verdict says FORGED). */
+    @Test
+    void anotherWatermarkKeyGivesAbsent() throws Exception {
+        SealedDocument sealed = engine.seal(SealLayerTest.page(), DIPLOMA, COPY, SUPCOM, NameZoneCheckTest.ZONE);
+        assertEquals(MarkReading.ABSENT, engine.extract(sealed.image(), lookup(DIPLOMA.institution(), 9)).watermark());
+    }
+
+    /** Unknown kid, or a kid of another institution: no key to judge with, never PRESENT. */
+    @Test
+    void withoutTheInstitutionsKeyTheWatermarkIsUnreadable() throws Exception {
+        SealedDocument sealed = engine.seal(SealLayerTest.page(), DIPLOMA, COPY, SUPCOM, NameZoneCheckTest.ZONE);
+        assertEquals(MarkReading.UNREADABLE, engine.extract(sealed.image(), NO_KEYS).watermark());
+        assertEquals(MarkReading.UNREADABLE, engine.extract(sealed.image(), lookup("esatic", 0)).watermark());
     }
 
     /** The caller's page is never modified: the engine works on a copy. */
