@@ -167,6 +167,7 @@ public class VerifyResource {
     /**
      * The answer of contract v5.2 section 6. The diploma (institution, title, year, issue date)
      * only for AUTHENTIC or REVOKED: what the registry already shows, never the holder or the copy.
+     * revokedAt only for REVOKED (task 11).
      */
     static Map<String, Object> fileAnswer(Verdict verdict, DiplomaRecord stored, String institutionName) {
         Map<String, Object> answer = new LinkedHashMap<>();
@@ -178,6 +179,9 @@ public class VerifyResource {
                     "title", diploma.title(),
                     "year", diploma.year(),
                     "issuedAt", stored.issuedAt().toString()));
+        }
+        if (stored != null && verdict == Verdict.REVOKED) {
+            stored.revokedAt().ifPresent(when -> answer.put("revokedAt", when.toString()));
         }
         return answer;
     }

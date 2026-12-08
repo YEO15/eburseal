@@ -9,13 +9,14 @@ import tn.supcom.eburseal.commun.IssuedDiploma;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
  * One issued diploma as stored in PostgreSQL (B2).
  * Pseudonymous data only (no name). The signed fields can never change after insertion:
- * no setters, every column except "revoked" is updatable = false, and the database
- * account itself may only update "revoked" (deploy/db/schema.sql).
+ * no setters, every column except "revoked" and "revoked_at" is updatable = false, and the
+ * database account itself may only update those two (deploy/db/schema.sql, revocation.sql).
  * History (Envers): every insert or update also writes a full copy of the row in
  * diploma_aud, linked to a Revision (who, when, which request), in the same transaction.
  */
@@ -52,6 +53,10 @@ public class DiplomaRecord {
     @Column(name = "revoked", nullable = false)
     private boolean revoked;
 
+    /** Task 11: when the diploma was revoked; null while it is valid. */
+    @Column(name = "revoked_at")
+    private Instant revokedAt;
+
     /** Required by JPA; not for application code. */
     protected DiplomaRecord() {
     }
@@ -87,5 +92,23 @@ public class DiplomaRecord {
 
     public boolean revoked() {
         return revoked;
+    }
+
+    public Optional<Instant> revokedAt() {
+        return Optional.ofNullable(revokedAt);
+    }
+
+    /**
+     * Task 11: revokes the diploma at {@code when}. Final: a second call changes nothing and
+     * returns false (the first date stays). The database enforces the same rule (trigger).
+     */
+    public boolean revoke(Instant when) {
+        Objects.requireNonNull(when, "when");
+        if (revoked) {
+            return false;
+        }
+        revoked = true;
+        revokedAt = when;
+        return true;
     }
 }

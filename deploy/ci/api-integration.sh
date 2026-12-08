@@ -155,6 +155,26 @@ call GET "/diplomas/1" "" "$ISSUER_TOKEN";                  expect "read with a 
 call GET "/diplomas/$ID" "" "$USER_TOKEN";                  expect "read with UTILISATEUR role" 403
 call GET "/diplomas/$ID";                                   expect "read without token" 401
 
+echo "== Revocation (task 11): only by the issuing institution, final, dated, idempotent"
+call POST "/diplomas/$ID/revocation" "" "$ESATIC_TOKEN";    expect "revoke another institution's diploma (IDOR)" 404
+FOREIGN_BODY=$BODY_OUT
+call POST "/diplomas/$(cat /proc/sys/kernel/random/uuid)/revocation" "" "$ISSUER_TOKEN"; expect "revoke an unknown diploma" 404
+[ "$BODY_OUT" = "$FOREIGN_BODY" ] && pass "foreign and unknown look the same on revocation" \
+                                  || fail "revocation is an existence oracle"
+call POST "/diplomas/$ID/revocation" "" "$USER_TOKEN";      expect "revoke with UTILISATEUR role" 403
+call POST "/diplomas/$ID/revocation";                       expect "revoke without token" 401
+call GET "/diplomas/$ID" "" "$ISSUER_TOKEN"
+[ "$(jq -r .revoked <<<"$BODY_OUT")" = "false" ] && pass "refused revocations changed nothing" || fail "revoked by a refused request"
+call POST "/diplomas/$ID/revocation" "" "$ISSUER_TOKEN";    expect "revoke own institution's diploma" 204
+call POST "/diplomas/$ID/revocation" "" "$ISSUER_TOKEN";    expect "revoke it again (idempotent)" 204
+call GET "/diplomas/$ID" "" "$ISSUER_TOKEN"
+[ "$(jq -r .revoked <<<"$BODY_OUT")" = "true" ] && pass "the diploma is now revoked" || fail "not revoked: $BODY_OUT"
+upload "file=@$tmp/issued.pdf;type=application/pdf";        expect "verify the revoked PDF" 200
+[ "$(jq -r .verdict <<<"$BODY_OUT")" = "REVOKED" ] && pass "the revoked PDF is REVOKED" || fail "revoked PDF: $BODY_OUT"
+[ "$(jq -r 'keys|join(",")' <<<"$BODY_OUT")" = "diploma,revokedAt,verdict" ] && pass "REVOKED gives the date of the revocation" \
+                                                              || fail "unexpected fields: $BODY_OUT"
+call POST /diplomas "$ISSUE" "$ISSUER_TOKEN";               expect "same holder, title and year after revocation (re-issue)" 201
+[ "$(header diploma-id)" != "$ID" ] && pass "the re-issued diploma is a new one" || fail "re-issue reused the revoked id"
 echo "== Malformed bodies (C2): generic 400, no internal details"
 call POST /verify '{"diplomaId":';                          expect "verify, malformed JSON" 400
 no_leak "verify, malformed JSON"

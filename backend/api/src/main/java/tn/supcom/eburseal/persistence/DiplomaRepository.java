@@ -3,6 +3,7 @@ package tn.supcom.eburseal.persistence;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.transaction.Transactional;
@@ -10,6 +11,7 @@ import tn.supcom.eburseal.audit.AuditEventType;
 import tn.supcom.eburseal.audit.AuditLog;
 import tn.supcom.eburseal.audit.AuditOutcome;
 
+import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -71,5 +73,35 @@ public class DiplomaRepository {
         em.persist(copy);
         em.flush();
         audit.record(AuditEventType.DIPLOMA_ISSUED, AuditOutcome.SUCCESS, actor, copy.diplomaId().toString(), http);
+    }
+
+    /** What a revocation request found. */
+    public enum Revocation {
+        /** Revoked now. */
+        REVOKED,
+        /** Was already revoked: nothing changed (the route still answers 204, idempotent). */
+        ALREADY_REVOKED,
+        /** Unknown id, or a diploma of another institution: the same answer (no existence oracle). */
+        NOT_FOUND
+    }
+
+    /**
+     * Task 11: revokes diploma {@code id} of {@code institution}. The row is locked
+     * (SELECT ... FOR UPDATE) so two requests cannot both write it; the change and its audit
+     * entry are in ONE transaction: a revocation that could not be audited does not happen (C1).
+     * Envers adds the new state to the history in the same transaction.
+     */
+    @Transactional
+    public Revocation revoke(UUID id, String institution, String actor, HttpServletRequest http) {
+        DiplomaRecord record = em.find(DiplomaRecord.class, id, LockModeType.PESSIMISTIC_WRITE);
+        if (!DiplomaAccess.canRead(record, institution)) {
+            return Revocation.NOT_FOUND;
+        }
+        if (!record.revoke(Instant.now())) {
+            return Revocation.ALREADY_REVOKED;
+        }
+        em.flush();
+        audit.record(AuditEventType.DIPLOMA_REVOKED, AuditOutcome.SUCCESS, actor, id.toString(), http);
+        return Revocation.REVOKED;
     }
 }
