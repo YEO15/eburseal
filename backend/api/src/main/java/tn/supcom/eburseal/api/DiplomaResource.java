@@ -9,6 +9,7 @@ import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
@@ -30,6 +31,7 @@ import tn.supcom.eburseal.moteur.NameZone;
 import tn.supcom.eburseal.moteur.SealedDocument;
 import tn.supcom.eburseal.persistence.CopyRecord;
 import tn.supcom.eburseal.persistence.DiplomaAccess;
+import tn.supcom.eburseal.persistence.DiplomaQuery;
 import tn.supcom.eburseal.persistence.DiplomaRecord;
 import tn.supcom.eburseal.persistence.DiplomaRepository;
 import tn.supcom.eburseal.qr.VerificationQr;
@@ -46,6 +48,8 @@ import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -178,6 +182,75 @@ public class DiplomaResource {
                 .header("Diploma-Id", id.toString())
                 .header("Copy-Id", copyId)
                 .build();
+    }
+
+    /**
+     * Task 26 (contract v5.2, section 3): the diplomas of the caller's institution, newest first.
+     * ISSUER and INSTITUTION_ADMIN (read only: copies, read and revocation stay ISSUER only).
+     *
+     * <ul>
+     *   <li>the institution comes from the token, never from the request: no parameter can reach
+     *       another institution's diplomas (anti-IDOR);</li>
+     *   <li>page, size (1 to 100), state (valid or revoked) and q (1 to 64 characters) are read
+     *       strictly: anything else is a generic 400;</li>
+     *   <li>q is matched against the title, the student number (through its holderRef: the number
+     *       itself is never stored nor logged) and the reference (beginning of the id);</li>
+     *   <li>never the holder: the items carry no holderRef, kid nor signature; not cached.</li>
+     * </ul>
+     */
+    @GET
+    @RolesAllowed({Roles.ISSUER, Roles.INSTITUTION_ADMIN})
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response list(@QueryParam("page") String page, @QueryParam("size") String size,
+                         @QueryParam("state") String state, @QueryParam("q") String q) throws GeneralSecurityException {
+        String institution = callerInstitution();
+        if (institution == null) {
+            audit.tryRecord(AuditEventType.DIPLOMA_READ, AuditOutcome.DENIED, AuditLog.actorOf(http), null, http);
+            return AuthorizationFailureMapper.problem(Response.Status.FORBIDDEN).build();
+        }
+        Optional<DiplomaQuery> query = DiplomaQuery.parse(page, size, state, q);
+        if (query.isEmpty()) {
+            return AuthorizationFailureMapper.problem(Response.Status.BAD_REQUEST).build();
+        }
+        Optional<String> holderRef = query.get().q() == null ? Optional.empty() : holderRef(institution, query.get().q());
+        DiplomaRepository.Page found = repository.list(institution, query.get(), holderRef);
+        audit.tryRecord(AuditEventType.DIPLOMA_READ, AuditOutcome.SUCCESS, AuditLog.actorOf(http), null, http);
+        return Response.ok(listAnswer(query.get(), found)).header("Cache-Control", "no-store").build();
+    }
+
+    /** The answer of contract v5.2 section 3 (package-private for unit tests). */
+    static Map<String, Object> listAnswer(DiplomaQuery query, DiplomaRepository.Page found) {
+        List<Map<String, Object>> items = found.items().stream().map(row -> {
+            IssuedDiploma diploma = row.diploma().toDiploma();
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("diplomaId", diploma.diplomaId());
+            item.put("title", diploma.title());
+            item.put("year", diploma.year());
+            item.put("issuedAt", row.diploma().issuedAt().toString());
+            item.put("revokedAt", row.diploma().revokedAt().map(Instant::toString).orElse(null));
+            item.put("copies", row.copies());
+            return item;
+        }).toList();
+        Map<String, Object> answer = new LinkedHashMap<>();
+        answer.put("items", items);
+        answer.put("page", query.page());
+        answer.put("size", query.size());
+        answer.put("total", found.total());
+        answer.put("counts", Map.of("issued", found.issued(), "valid", found.issued() - found.revoked(),
+                "revoked", found.revoked()));
+        return answer;
+    }
+
+    /**
+     * The holderRef of q read as a student number, normalized exactly as at issuance; empty if q
+     * cannot be a student number (then only the title and the reference are searched).
+     */
+    private Optional<String> holderRef(String institution, String q) throws GeneralSecurityException {
+        try {
+            return Optional.of(HolderRefs.of(vault.platform(), institution, DiplomaText.normalizeHolder(q)));
+        } catch (IllegalArgumentException e) {
+            return Optional.empty();
+        }
     }
 
     /**

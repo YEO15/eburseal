@@ -175,6 +175,35 @@ upload "file=@$tmp/issued.pdf;type=application/pdf";        expect "verify the r
                                                               || fail "unexpected fields: $BODY_OUT"
 call POST /diplomas "$ISSUE" "$ISSUER_TOKEN";               expect "same holder, title and year after revocation (re-issue)" 201
 [ "$(header diploma-id)" != "$ID" ] && pass "the re-issued diploma is a new one" || fail "re-issue reused the revoked id"
+echo "== List of diplomas (task 26): own institution only, strict filters, never the holder"
+call GET "/diplomas" "" "$ISSUER_TOKEN";                    expect "list own institution's diplomas" 200
+jq -e '(keys == ["counts","items","page","size","total"]) and .page == 0 and .size == 20
+       and (.counts.issued == .counts.valid + .counts.revoked)' <<<"$BODY_OUT" >/dev/null \
+    && pass "page, size, total and counts as in the contract" || fail "unexpected list: $BODY_OUT"
+jq -e '[.items[] | keys == ["copies","diplomaId","issuedAt","revokedAt","title","year"]] | all' <<<"$BODY_OUT" >/dev/null \
+    && pass "items carry the contract fields only" || fail "unexpected item fields: $BODY_OUT"
+grep -qiE 'holder|signature|kid|CI-API' <<<"$BODY_OUT" && fail "the list reveals the holder or the key" \
+                                                     || pass "no holder, kid or signature in the list"
+call GET "/diplomas?q=ci-api-0001" "" "$ISSUER_TOKEN";      expect "search by student number" 200
+jq -e --arg id "$ID" '[.items[].diplomaId] | index($id) != null' <<<"$BODY_OUT" >/dev/null \
+    && pass "the student number finds its diplomas (through holderRef)" || fail "student number not found: $BODY_OUT"
+call GET "/diplomas?q=${ID:0:8}" "" "$ISSUER_TOKEN";        expect "search by reference" 200
+jq -e --arg id "$ID" '[.items[].diplomaId] | index($id) != null' <<<"$BODY_OUT" >/dev/null \
+    && pass "the reference (8 first characters) finds the diploma" || fail "reference not found: $BODY_OUT"
+call GET "/diplomas?state=revoked" "" "$ISSUER_TOKEN";      expect "filter revoked diplomas" 200
+jq -e '(.items | length) > 0 and ([.items[].revokedAt | . != null] | all)' <<<"$BODY_OUT" >/dev/null \
+    && pass "state=revoked gives revoked diplomas only, with their date" || fail "revoked filter: $BODY_OUT"
+call GET "/diplomas?q=100%25" "" "$ISSUER_TOKEN";           expect "search with a LIKE wildcard" 200
+[ "$(jq -r .total <<<"$BODY_OUT")" = 0 ] && pass "% is searched as a character, not as a wildcard" || fail "wildcard not escaped: $BODY_OUT"
+call GET "/diplomas" "" "$ESATIC_TOKEN";                    expect "list of another institution" 200
+jq -e --arg id "$ID" '[.items[].diplomaId] | index($id) == null' <<<"$BODY_OUT" >/dev/null \
+    && pass "another institution never sees supcom's diplomas" || fail "cross-institution leak: $BODY_OUT"
+call GET "/diplomas?size=101" "" "$ISSUER_TOKEN";           expect "size above 100" 400
+call GET "/diplomas?state=all" "" "$ISSUER_TOKEN";          expect "unknown state" 400
+no_leak "list, unknown state"
+call GET "/diplomas" "" "$USER_TOKEN";                      expect "list with UTILISATEUR role" 403
+call GET "/diplomas";                                       expect "list without token" 401
+
 echo "== Malformed bodies (C2): generic 400, no internal details"
 call POST /verify '{"diplomaId":';                          expect "verify, malformed JSON" 400
 no_leak "verify, malformed JSON"
