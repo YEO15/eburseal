@@ -113,8 +113,18 @@ public class DiplomaResource {
             return AuthorizationFailureMapper.problem(Response.Status.BAD_REQUEST).build();
         }
         String institution = callerInstitution();
-        Optional<InstitutionKeys> keys = institution == null ? Optional.empty() : vault.activeFor(institution);
+        if (institution == null) {
+            audit.tryRecord(AuditEventType.DIPLOMA_ISSUED, AuditOutcome.DENIED, AuditLog.actorOf(http), null, http);
+            return AuthorizationFailureMapper.problem(Response.Status.FORBIDDEN).build();
+        }
+        Optional<InstitutionKeys> keys = vault.activeFor(institution);
         if (keys.isEmpty()) {
+            if (vault.activeKid(institution).isEmpty()) {
+                // No digital seal yet: 409 without Diploma-Id, like a missing template (task 16:
+                // the platform administrator creates it).
+                return AuthorizationFailureMapper.problem(Response.Status.CONFLICT).build();
+            }
+            // A key exists but the institution is suspended: it may no longer issue.
             audit.tryRecord(AuditEventType.DIPLOMA_ISSUED, AuditOutcome.DENIED, AuditLog.actorOf(http), null, http);
             return AuthorizationFailureMapper.problem(Response.Status.FORBIDDEN).build();
         }

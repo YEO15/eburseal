@@ -26,9 +26,11 @@ hash=$(printf '%s' "$PASSWORD" | openssl dgst -sha3-224 | awk '{print $NF}')
 token=$("${CURL[@]}" -X POST "$API/auth/login" -H 'Content-Type: application/json' \
         -d "{\"login\":\"ci-issuer\",\"password\":\"$hash\"}" | jq -r .access_token)
 [ -n "$token" ] && [ "$token" != null ] || { echo "FAIL  login"; exit 1; }
-holder=$(printf '9a%.0s' $(seq 32))
+holder=CI-REG-0001
+# Task 9: the answer is the sealed PDF; the diploma id comes in the Diploma-Id header.
 id=$("${CURL[@]}" -X POST "$API/diplomas" -H 'Content-Type: application/json' -H "Authorization: Bearer $token" \
-     -d "{\"holderRef\":\"$holder\",\"title\":\"Master\",\"year\":2026}" | jq -r .diplomaId)
+     -d "{\"name\":\"Awa Koné\",\"title\":\"Master\",\"year\":2026,\"issuedOn\":\"2026-07-15\",\"holderId\":\"$holder\"}" \
+     -D - -o /dev/null | grep -i '^diploma-id:' | tr -d '\r' | awk '{print $2}')
 [[ "$id" =~ ^[0-9a-f-]{36}$ ]] || { echo "FAIL  issuance"; exit 1; }
 
 echo "== Public page of a diploma: the minimum, no account needed"

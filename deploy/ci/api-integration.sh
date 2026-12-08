@@ -6,6 +6,7 @@
 #   Accounts expected (created by the CI job): issuer "ci-issuer" (ISSUER, supcom),
 #   user "ci-user" (UTILISATEUR) and issuer "ci-esatic" (ISSUER, esatic), all with $PASSWORD.
 #   Since B2 the API needs its PostgreSQL datasource (EburSealDS): issued diplomas are stored.
+#   Since task 9 issuing needs supcom's signing key and template: ci-setup.sh runs first.
 #   INSECURE=1 accepts a self-signed certificate (local WildFly in CI only).
 #
 # Each check prints PASS/FAIL; the script exits with 1 if any check failed.
@@ -48,8 +49,10 @@ trap 'rm -rf "$tmp"' EXIT
 
 HASH=$(printf '%s' "$PASSWORD" | openssl dgst -sha3-224 | awk '{print $NF}')
 WRONG=$(printf 'b%.0s' $(seq 56))
-HOLDER=$(printf 'ab%.0s' $(seq 32))
-ISSUE="{\"holderRef\":\"$HOLDER\",\"title\":\"Licence\",\"year\":2026}"
+# Contract v5.2, section 1: the name is only drawn on the page, the student number becomes holderRef.
+ISSUE='{"name":"Awa Koné","title":"Licence","year":2026,"issuedOn":"2026-07-15","holderId":"CI-API-0001"}'
+OLD_ISSUE="{\"holderRef\":\"$(printf 'ab%.0s' $(seq 32))\",\"title\":\"Licence\",\"year\":2026}"
+header() { grep -i "^$1:" <<<"$HEADERS_OUT" | tr -d '\r' | awk '{print $2}'; }
 
 echo "== Availability"
 call GET /info;                                             expect "GET /info" 200
@@ -91,13 +94,26 @@ call POST /diplomas "$ISSUE" "v4.local.AAAA";               expect "issue with v
 call POST /diplomas "$ISSUE" "eyJhbGciOiJub25lIn0.e30.";    expect "issue with JWT alg=none" 401
 call POST /auth/login "{\"login\":\"ci-esatic\",\"password\":\"$HASH\"}"; expect "login issuer of another institution" 200
 ESATIC_TOKEN=$(jq -r .access_token <<<"$BODY_OUT")
-call POST /diplomas "$ISSUE" "$ESATIC_TOKEN";               expect "issue for another institution (impersonation)" 403
+# The institution comes from the token, never from the body: esatic's issuer can only issue for
+# esatic, which has no signing key yet (imported account, no POST /platform/institutions/esatic/key).
+call POST /diplomas "$ISSUE" "$ESATIC_TOKEN";               expect "issue for an institution without a signing key" 409
+[ -z "$(header diploma-id)" ] && pass "that 409 has no Diploma-Id (not a duplicate)" || fail "409 without key names a diploma"
 
-echo "== Vertical flow: issue -> verify -> tamper -> verify"
+echo "== Vertical flow: issue (sealed PDF) -> duplicate -> verify -> tamper -> verify"
 call POST /diplomas "$ISSUE" "$ISSUER_TOKEN";               expect "issue with ISSUER role" 201
-DIPLOMA=$BODY_OUT
-ID=$(jq -r .diplomaId <<<"$DIPLOMA")
+ID=$(header diploma-id)
+[[ $ID =~ ^$UUID_RE$ ]] && pass "201 gives the Diploma-Id" || fail "201 without Diploma-Id"
+[[ $(header copy-id) =~ ^[0-9a-f]{16}$ ]] && pass "201 gives a 64-bit Copy-Id" || fail "201 without a valid Copy-Id"
 grep -qiE "^location: .*/diplomas/$ID" <<<"$HEADERS_OUT" && pass "201 gives the Location of the stored diploma" || fail "201 without Location"
+grep -qi '^content-type: application/pdf' <<<"$HEADERS_OUT" && [ "$(head -c 5 "$tmp/body")" = "%PDF-" ] \
+    && pass "the sealed diploma is a PDF" || fail "201 is not a PDF"
+grep -qa "Awa Kon" "$tmp/body" && fail "the holder's name is in the PDF as text" || pass "the name is only in the pixels"
+call POST /diplomas "$ISSUE" "$ISSUER_TOKEN";               expect "same holder, title and year again (duplicate)" 409
+[ "$(header diploma-id)" = "$ID" ] && pass "the duplicate 409 names the diploma already issued" \
+                                   || fail "duplicate 409 without the right Diploma-Id"
+call GET "/diplomas/$ID" "" "$ISSUER_TOKEN";                expect "read the issued diploma" 200
+DIPLOMA=$(jq -c .diploma <<<"$BODY_OUT")
+[[ $(jq -r .kid <<<"$DIPLOMA") == supcom-* ]] && pass "signed with supcom's key from the vault" || fail "unexpected kid: $DIPLOMA"
 call POST /verify "$DIPLOMA";                               expect "verify genuine diploma" 200
 [ "$(jq -r .verdict <<<"$BODY_OUT")" = "AUTHENTIC" ] && pass "genuine diploma is AUTHENTIC" || fail "genuine diploma not AUTHENTIC: $BODY_OUT"
 [ "$(jq -r 'keys|join(",")' <<<"$BODY_OUT")" = "verdict" ] && pass "verify answers the verdict only" || fail "verify leaks data: $BODY_OUT"
@@ -107,7 +123,6 @@ call POST /verify "$TAMPERED";                              expect "verify tampe
 
 echo "== Stored diplomas (B2): anti-IDOR / BOLA"
 call GET "/diplomas/$ID" "" "$ISSUER_TOKEN";                expect "read own institution's diploma" 200
-[ "$(jq -r .diploma.signature <<<"$BODY_OUT")" = "$(jq -r .signature <<<"$DIPLOMA")" ] && pass "stored diploma is the signed one" || fail "stored diploma differs: $BODY_OUT"
 [ "$(jq -r .revoked <<<"$BODY_OUT")" = "false" ] && pass "new diploma is not revoked" || fail "revoked flag wrong: $BODY_OUT"
 call GET "/diplomas/$ID" "" "$ESATIC_TOKEN";                expect "read another institution's diploma (IDOR)" 404
 FOREIGN_BODY=$BODY_OUT
@@ -126,6 +141,8 @@ call POST /verify "$DIPLOMA x";                             expect "verify, trai
 call POST /verify "$(jq -c '. + {admin: true}' <<<"$DIPLOMA")"; expect "verify, unknown field" 400
 call POST /diplomas '{"holderRef":"x"' "$ISSUER_TOKEN";     expect "issue, malformed JSON" 400
 no_leak "issue, malformed JSON"
+call POST /diplomas "$OLD_ISSUE" "$ISSUER_TOKEN";           expect "issue, phase-1 body (holderRef chosen by the client)" 400
+call POST /diplomas "${ISSUE%\}},\"institution\":\"esatic\"}" "$ISSUER_TOKEN"; expect "issue, institution in the body (mass assignment)" 400
 
 echo "== Error handling (C2 global): RFC 9457 everywhere, framework text never shown"
 call GET /does-not-exist;                                   expect "unknown path" 404
