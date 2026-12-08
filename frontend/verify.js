@@ -8,7 +8,8 @@
  * Security rules:
  *  - no session, no token, no cookie (credentials "omit"): this page is anonymous;
  *  - the file never leaves the browser except to our own API, and is not stored anywhere;
- *    its preview is a data: address (the CSP refuses blob:);
+ *    its preview is a data: address (the CSP refuses blob:); a PDF is previewed through the
+ *    JPEG it embeds, never by running a PDF reader;
  *  - every answer of the server is checked (type, length, known verdict) before display, and
  *    written with textContent only; an unexpected answer is treated as "indéterminé";
  *  - no server detail, no score, no recipient of the copy is ever shown (SR-DIM-08, SR-DIM-09);
@@ -19,6 +20,7 @@ import { api, el, icon, dataUrl, say, withIcon, MESSAGES } from "/api.js";
 const MAX_BYTES = 10 * 1024 * 1024;          // contract v4 section 6
 const VERIFY_TIMEOUT_MS = 60000;              // a photo on a slow mobile connection
 const MIN_ANALYSIS_MS = 1200;                 // the steps stay readable even on a fast answer
+const MIN_PICTURE_BYTES = 20 * 1024;          // smaller JPEGs in a PDF are logos, not a page
 const QR_PATH = /^\/d\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i;
 const VERDICTS = new Set(["AUTHENTIC", "FORGED", "REVOKED", "UNDETERMINED"]);
 const KINDS = [
@@ -99,9 +101,47 @@ async function accept(file) {
 
 // ------------------------------------------------------------------ preview of the document
 
+/**
+ * The page of a PDF diploma as a picture, read from the file itself. A PDF issued by EburSeal is
+ * ONE JPEG embedded as is (DiplomaPdf), so the browser shows exactly the pixels that are checked.
+ * No PDF engine and nothing of the file is ever run: only the bytes between "stream" and
+ * "endstream" of the largest DCTDecode image are kept, and only if they start and end like a
+ * JPEG. Any other PDF (or a small image such as a logo): null, the PDF icon stays.
+ */
+async function pdfPicture(file) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const text = new TextDecoder("latin1").decode(bytes);      // one character per byte
+    let best = null;
+    for (let at = text.indexOf("/DCTDecode"); at !== -1; at = text.indexOf("/DCTDecode", at + 1)) {
+        let start = text.indexOf("stream", at);
+        let end = start === -1 ? -1 : text.indexOf("endstream", start + 6);
+        if (end === -1) {
+            break;
+        }
+        start += 6;
+        if (bytes[start] === 0x0d) start++;
+        if (bytes[start] === 0x0a) start++;
+        while (end > start && (bytes[end - 1] === 0x0a || bytes[end - 1] === 0x0d)) end--;
+        const jpeg = end - start > MIN_PICTURE_BYTES
+            && bytes[start] === 0xff && bytes[start + 1] === 0xd8 && bytes[start + 2] === 0xff
+            && bytes[end - 2] === 0xff && bytes[end - 1] === 0xd9;
+        if (jpeg && (best === null || end - start > best.end - best.start)) {
+            best = { start, end };
+        }
+    }
+    return best === null ? null
+        : dataUrl(new Blob([bytes.subarray(best.start, best.end)], { type: "image/jpeg" }));
+}
+
 async function preview(file, type) {
     const box = el("div", { className: "pub-doc-frame" });
-    if (type === "application/pdf") {
+    const page = type === "application/pdf" ? await pdfPicture(file).catch(() => null) : null;
+    if (page !== null) {
+        const img = el("img", { className: "pub-doc-img" });
+        img.alt = "Diplôme à vérifier (PDF)";
+        img.src = page;
+        box.append(img);
+    } else if (type === "application/pdf") {
         box.classList.add("pdf");
         box.append(icon("file-type-pdf"), el("span", { text: "Document PDF" }));
     } else {
@@ -176,7 +216,7 @@ async function verify(file, type) {
     }
     const verdict = readVerdict(answer.data);
     const done = await preview(file, type);
-    render(verdict, done);
+    render(verdict, done, type === "application/pdf");
 }
 
 function failure(answer) {
@@ -281,7 +321,7 @@ function retake() {
         lastPick === "camera" ? "camera" : "upload", () => { backHome(); pick(lastPick); });
 }
 
-function render({ verdict, diploma, revokedAt }, frame) {
+function render({ verdict, diploma, revokedAt }, frame, pdf) {
     const stamp = "Vérifié le " + STAMP.format(new Date());
     const doc = el("div", { className: "pub-doc" }, frame);
     const panel = el("div", { className: "pub-panel" });
@@ -324,6 +364,22 @@ function render({ verdict, diploma, revokedAt }, frame) {
                 ["mail-forward", "Demandez l'original au candidat, ou contactez l'établissement"],
                 ["photo", "Un doute sur la photo ? Vérifiez à nouveau avec le PDF reçu"]]),
             el("div", { className: "pub-actions" }, again()));
+    } else if (pdf) {
+        // A PDF has no lighting or framing to fix: it is not the one the institution sent.
+        head = null;
+        doc.append(pill("und tag", "eye", "Aucun sceau lisible dans ce PDF"));
+        views.result.replaceChildren(el("div", { className: "pub-und" }, doc,
+            el("h1", { text: "Ce PDF n'a pas pu être vérifié" }),
+            el("p", { className: "pub-lead" }, document.createTextNode(
+                "Ce fichier ne porte pas de sceau lisible : ce n'est pas le PDF délivré par l'établissement, "
+                + "ou il a été réenregistré par un autre logiciel. "),
+                el("b", { text: "Cela ne prouve pas une fraude." })),
+            el("ul", { className: "pub-advice" },
+                advice("file-type-pdf", "Demandez le PDF d'origine", "celui reçu de l'établissement, tel quel"),
+                advice("camera", "Ou photographiez le diplôme papier", "à plat, bien éclairé, les 4 coins visibles"),
+                advice("mail-forward", "Un doute persiste ?", "contactez l'établissement qui l'a délivré")),
+            el("div", { className: "pub-dock" }, retake(),
+                button("Prendre une photo", "camera", () => { backHome(); pick("camera"); }, false))));
     } else {
         head = null;
         frame.classList.add("blur");
