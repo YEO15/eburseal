@@ -21,6 +21,9 @@ const SIZE = 20;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEX16 = /^[0-9a-f]{16}$/i;
 const FILTERS = [["all", "Tous"], ["valid", "Valides"], ["revoked", "Retirés"]];
+// POST /api/diplomas/{id}/copies is not served yet: the button stays hidden until it is, so that
+// it never answers "introuvable" for a diploma that exists.
+const NEW_COPY_READY = false;
 const DAY = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric" });
 const SHORT = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short" });
 
@@ -222,9 +225,12 @@ function actionsFor(item) {
     if (!canAct()) {
         return [];
     }
-    const copy = action("download", "Nouvelle copie", () => newCopy(item, copy));
     const revoke = action("ban", "Retirer", () => withdraw(item));
     revoke.classList.add("warn");
+    if (!NEW_COPY_READY) {
+        return [revoke];
+    }
+    const copy = action("download", "Nouvelle copie", () => newCopy(item, copy));
     return [copy, revoke];
 }
 
