@@ -66,9 +66,10 @@ public class VerifyResource {
         return Response.ok(answer).build();
     }
 
-    /** The verdict only (package-private for unit tests). */
+    /** The verdict only (package-private for unit tests). A missing diploma stays UNDETERMINED. */
     Map<String, String> answer(IssuedDiploma diploma) {
-        return Map.of("verdict", verifierFor(diploma.kid()).verify(diploma).name());
+        String kid = diploma == null ? null : diploma.kid();
+        return Map.of("verdict", verifierFor(kid).verify(diploma).name());
     }
 
     /**
