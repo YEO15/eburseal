@@ -5,6 +5,7 @@ import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import jakarta.persistence.PersistenceContext;
+import jakarta.persistence.TypedQuery;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.transaction.Transactional;
 import tn.supcom.eburseal.audit.AuditEventType;
@@ -12,6 +13,9 @@ import tn.supcom.eburseal.audit.AuditLog;
 import tn.supcom.eburseal.audit.AuditOutcome;
 
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -103,5 +107,80 @@ public class DiplomaRepository {
         em.flush();
         audit.record(AuditEventType.DIPLOMA_REVOKED, AuditOutcome.SUCCESS, actor, id.toString(), http);
         return Revocation.REVOKED;
+    }
+
+    /** One diploma of a list, with the number of copies handed out. */
+    public record Row(DiplomaRecord diploma, long copies) {
+    }
+
+    /**
+     * One page of a list. {@code total}: after the filters; {@code issued} and {@code revoked}:
+     * of the whole institution, whatever the filters (contract v5.2, section 3).
+     */
+    public record Page(List<Row> items, long total, long issued, long revoked) {
+    }
+
+    /**
+     * Task 26: the diplomas of {@code institution} matching {@code query}, newest first.
+     * The JPQL text is built only from fixed fragments chosen by the filters present; every value
+     * typed by the user is a bound parameter (no injection, C2). The search q is the UNION of
+     * three searches: title containing q, exact student number (its holderRef), and reference
+     * (beginning of the diploma id).
+     */
+    public Page list(String institution, DiplomaQuery query, Optional<String> holderRef) {
+        StringBuilder where = new StringBuilder(" WHERE d.institution = :institution");
+        if ("valid".equals(query.state())) {
+            where.append(" AND d.revoked = false");
+        } else if ("revoked".equals(query.state())) {
+            where.append(" AND d.revoked = true");
+        }
+        boolean search = query.q() != null;
+        Optional<String> reference = search ? query.referencePrefix() : Optional.empty();
+        Optional<String> holder = search ? holderRef : Optional.empty();
+        if (search) {
+            where.append(" AND (LOWER(d.title) LIKE :title ESCAPE '\\'");
+            holder.ifPresent(h -> where.append(" OR d.holderRef = :holderRef"));
+            reference.ifPresent(r -> where.append(" OR CAST(d.diplomaId AS String) LIKE :reference"));
+            where.append(")");
+        }
+        TypedQuery<DiplomaRecord> select = em.createQuery(
+                "SELECT d FROM DiplomaRecord d" + where + " ORDER BY d.issuedAt DESC, d.diplomaId", DiplomaRecord.class);
+        TypedQuery<Long> count = em.createQuery("SELECT COUNT(d) FROM DiplomaRecord d" + where, Long.class);
+        for (TypedQuery<?> q : List.of(select, count)) {
+            q.setParameter("institution", institution);
+            if (search) {
+                q.setParameter("title", query.titlePattern());
+                holder.ifPresent(h -> q.setParameter("holderRef", h));
+                reference.ifPresent(r -> q.setParameter("reference", r));
+            }
+        }
+        List<DiplomaRecord> found = select.setFirstResult(query.offset()).setMaxResults(query.size()).getResultList();
+        Map<UUID, Long> copies = copies(found);
+        List<Row> rows = found.stream().map(d -> new Row(d, copies.getOrDefault(d.id(), 0L))).toList();
+
+        Object[] counts = em.createQuery("""
+                        SELECT COUNT(d), COALESCE(SUM(CASE WHEN d.revoked = true THEN 1 ELSE 0 END), 0)
+                        FROM DiplomaRecord d WHERE d.institution = :institution""", Object[].class)
+                .setParameter("institution", institution)
+                .getSingleResult();
+        return new Page(rows, count.getSingleResult(),
+                ((Number) counts[0]).longValue(), ((Number) counts[1]).longValue());
+    }
+
+    /** Number of copies of each diploma of the page: one query for the whole page. */
+    private Map<UUID, Long> copies(List<DiplomaRecord> diplomas) {
+        Map<UUID, Long> copies = new HashMap<>();
+        if (diplomas.isEmpty()) {
+            return copies;
+        }
+        List<Object[]> rows = em.createQuery("""
+                        SELECT c.diplomaId, COUNT(c) FROM CopyRecord c
+                        WHERE c.diplomaId IN :ids GROUP BY c.diplomaId""", Object[].class)
+                .setParameter("ids", diplomas.stream().map(DiplomaRecord::id).toList())
+                .getResultList();
+        for (Object[] row : rows) {
+            copies.put((UUID) row[0], ((Number) row[1]).longValue());
+        }
+        return copies;
     }
 }

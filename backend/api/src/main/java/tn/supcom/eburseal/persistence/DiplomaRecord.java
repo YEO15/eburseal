@@ -82,6 +82,10 @@ public class DiplomaRecord {
         return new IssuedDiploma(diplomaId.toString(), institution, holderRef, title, issueYear, kid, signature);
     }
 
+    public UUID id() {
+        return diplomaId;
+    }
+
     public String institution() {
         return institution;
     }

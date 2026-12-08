@@ -73,7 +73,15 @@ class DctEngineTest {
         SealedDocument sealed = engine.seal(SealLayerTest.page(), DIPLOMA, COPY, SUPCOM, NameZoneCheckTest.ZONE);
         assertEquals(MarkReading.PRESENT, engine.extract(sealed.image(), SUPCOM_KEYS).watermark());
         assertEquals(MarkReading.PRESENT, engine.extract(SealBenchTest.jpeg(sealed.image(), 0.75f), SUPCOM_KEYS).watermark());
-        assertEquals(Optional.empty(), engine.extract(sealed.image(), SUPCOM_KEYS).copyId());    // task 4
+    }
+
+    /** Task 4: the copy id given at sealing is read back with the institution's keys, after JPEG 75 too. */
+    @Test
+    void theCopyIdIsReadBack() throws Exception {
+        SealedDocument sealed = engine.seal(SealLayerTest.page(), DIPLOMA, COPY, SUPCOM, NameZoneCheckTest.ZONE);
+        assertEquals(Optional.of(COPY), engine.extract(sealed.image(), SUPCOM_KEYS).copyId());
+        assertEquals(Optional.of(COPY), engine.extract(SealBenchTest.jpeg(sealed.image(), 0.75f), SUPCOM_KEYS).copyId());
+        assertEquals(Optional.empty(), engine.extract(sealed.image(), NO_KEYS).copyId());     // no key, no copy
     }
 
     /** Same kid, other secret: the pattern is not there, ABSENT (the verdict says FORGED). */
