@@ -4,11 +4,15 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.transaction.Transactional;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import tn.supcom.eburseal.audit.AuditEventType;
+import tn.supcom.eburseal.audit.AuditLog;
+import tn.supcom.eburseal.audit.AuditOutcome;
 import tn.supcom.eburseal.keys.KeyVault;
 import tn.supcom.eburseal.persistence.AccountRecord;
 import tn.supcom.eburseal.persistence.ActivationRecord;
@@ -72,6 +76,9 @@ public class Onboarding {
     @Inject
     AuthKeys auth;
 
+    @Inject
+    AuditLog audit;
+
     @Transactional
     public List<Listed> list() {
         Instant now = Instant.now();
@@ -93,9 +100,14 @@ public class Onboarding {
                 .toList();
     }
 
+    /**
+     * The institution, its first signing key and its administrator's activation link. The audit
+     * entries (PRIVILEGE_CHANGE, KEY_ROTATION) are written before the commit: if they cannot be
+     * written, nothing is created (C1: a signing key never exists without its trace).
+     */
     @Transactional(rollbackOn = RefusedException.class)
-    public Created createInstitution(String institutionId, String name, String adminLogin, String createdBy)
-            throws RefusedException {
+    public Created createInstitution(String institutionId, String name, String adminLogin, String createdBy,
+                                     HttpServletRequest http) throws RefusedException {
         if (em.find(InstitutionRecord.class, institutionId) != null) {
             throw new RefusedException(Refusal.CONFLICT);
         }
@@ -103,6 +115,9 @@ public class Onboarding {
         em.flush();                                      // the key references the institution
         String kid = keys.rotate(institutionId);
         Activation activation = newActivation(adminLogin, Roles.INSTITUTION_ADMIN, institutionId, createdBy);
+        em.flush();                                      // a refused row fails here, before anything is audited
+        audit.record(AuditEventType.PRIVILEGE_CHANGE, AuditOutcome.SUCCESS, createdBy, "inst:" + institutionId, http);
+        audit.record(AuditEventType.KEY_ROTATION, AuditOutcome.SUCCESS, createdBy, kid, http);
         return new Created(institutionId, kid, activation);
     }
 
@@ -114,12 +129,17 @@ public class Onboarding {
      * Creates the signing key of an ACTIVE institution, or renews it (the previous key is RETIRED:
      * diplomas already issued stay verifiable). For an institution created outside onboarding
      * (accounts imported by import-accounts.sh) and for a yearly or emergency rotation.
+     * The KEY_ROTATION entry is written before the commit: the new key and its audit entry are
+     * committed together or not at all (C1).
      */
     @Transactional(rollbackOn = RefusedException.class)
-    public Rotated rotateKey(String institutionId) throws RefusedException {
+    public Rotated rotateKey(String institutionId, String actor, HttpServletRequest http) throws RefusedException {
         requireActive(institutionId);
         Optional<String> previous = keys.activeKid(institutionId);
-        return new Rotated(keys.rotate(institutionId), previous);
+        String kid = keys.rotate(institutionId);
+        em.flush();                                      // the key rows are written before the audit entry
+        audit.record(AuditEventType.KEY_ROTATION, AuditOutcome.SUCCESS, actor, kid, http);
+        return new Rotated(kid, previous);
     }
 
     /** A new administrator for an existing, ACTIVE institution (the first one lost, or a second one). */

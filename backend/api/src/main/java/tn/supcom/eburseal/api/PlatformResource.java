@@ -78,8 +78,8 @@ public class PlatformResource {
         }
         String actor = AuditLog.actorOf(http);
         try {
-            Onboarding.Created created = onboarding.createInstitution(id.get(), name.get(), login.get(), actor);
-            audit.record(AuditEventType.PRIVILEGE_CHANGE, AuditOutcome.SUCCESS, actor, target(id.get()), http);
+            // Audited inside the transaction (PRIVILEGE_CHANGE and KEY_ROTATION of the first key).
+            Onboarding.Created created = onboarding.createInstitution(id.get(), name.get(), login.get(), actor, http);
             Map<String, Object> answer = new LinkedHashMap<>();
             answer.put("institutionId", created.institutionId());
             answer.put("kid", created.kid());
@@ -127,8 +127,7 @@ public class PlatformResource {
         }
         String actor = AuditLog.actorOf(http);
         try {
-            Onboarding.Rotated rotated = onboarding.rotateKey(id.get());
-            audit.record(AuditEventType.KEY_ROTATION, AuditOutcome.SUCCESS, actor, rotated.kid(), http);
+            Onboarding.Rotated rotated = onboarding.rotateKey(id.get(), actor, http);   // audited inside
             Map<String, Object> answer = new LinkedHashMap<>();
             answer.put("institutionId", id.get());
             answer.put("kid", rotated.kid());
