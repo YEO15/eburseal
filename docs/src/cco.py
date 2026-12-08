@@ -17,7 +17,7 @@ d.cover([
     ("Phase de l'atelier", "Phase 2 — Conception sécurisée (séance 2 du cours : modélisation des menaces)"),
     ("Documents d'entrée", "docs/cahier_des_charges.pdf · docs/recueil_des_besoins.pdf · docs/exigences.csv"),
     ("Version / date", f"v{C.VERSION} — {C.DATE}"),
-], [["1.0", "15/11/2026", "Y. T. Daouda", "Premier jet"], [C.VERSION, C.DATE, "O. Yacouba, Y. T. Daouda", "Corrections suite à la relecture croisée de O. Yacouba (8 points) : Argon2id et QIM, seuils de T-T1, verdicts, articulation AHP, état réel de la CI, menaces sur P5, DS2 et CSRF, DFD complété"]])
+], [["1.0", "15/11/2026", "Y. T. Daouda", "Premier jet"], ["1.1", "16/11/2026", "O. Yacouba, Y. T. Daouda", "Corrections suite à la relecture croisée de O. Yacouba (8 points) : Argon2id et QIM, seuils de T-T1, verdicts, articulation AHP, état réel de la CI, menaces sur P5, DS2 et CSRF, DFD complété"], [C.VERSION, C.DATE, "Y. T. Daouda", "Chapitre « Conception du moteur de dissimulation » (tâche 28) : couches, mesures, verdict, limites connues"]])
 d.h1_break = False
 
 N = len(C.T)
@@ -267,6 +267,125 @@ d.H1("Complément vie privée (LINDDUN ciblé)")
 d.P("EburSeal traite des données personnelles (actif A8) soumises à la loi ivoirienne n° 2013-450. STRIDE couvre la confidentialité, "
     "mais pas les atteintes propres à la vie privée ; nous appliquons donc LINDDUN aux seules catégories pertinentes.")
 d.table([["Catégorie", "Menace", "Contre-mesure", "Exigences"]] + [list(x) for x in C.LINDDUN], [2.8, 5.8, 5.8, 3.0])
+
+# =====================================================================
+d.H1("Conception du moteur de dissimulation (tâche 28)", newpage=True)
+d.P("Ce chapitre décrit le moteur <b>tel qu'il est implémenté</b> dans le module <i>moteur</i> (classes citées entre parenthèses) et vérifié par la CI. "
+    "Les chiffres sont des <b>mesures</b> des tests et du banc (tâche 8), pas des objectifs. Les limites connues sont listées à la fin, sans les minimiser.")
+d.H2("Deux chaînes : émettre et vérifier")
+d.table([["N°", "Émission (POST /api/diplomas)", "Vérification (POST /api/verify, fichier)"],
+         ["1", "Corps strict, établissement pris dans le jeton, clé active du coffre", "Fichier validé : JPEG, PNG ou PDF propre d'une page, 10 Mo au plus (tâche 12)"],
+         ["2", "Page composée : modèle de l'établissement + texte + QR code", "PDF rastérisé à 300 dpi (PdfRasterizer) ; image prise telle quelle"],
+         ["3", "Diplôme signé Ed25519 par la clé de l'établissement (DiplomaIssuer)", "Lecture du sceau ; à défaut, réalignement (Realignment)"],
+         ["4", "Scellement : sceau, filigrane, empreinte (DctEngine.seal)", "Lecture du filigrane, de l'empreinte et de la zone du nom"],
+         ["5", "PDF d'une page : une image JPEG qualité 95 (DiplomaPdf)", "Signature vérifiée avec la clé du kid lu dans le sceau"],
+         ["6", "Diplôme, copie et audit enregistrés en une transaction, puis PDF rendu", "Registre : compte seulement s'il contient exactement le diplôme du sceau"],
+         ["7", "—", "Verdict par FailClosedVerdictPolicy ; réponse sans titulaire, copie ni score"]],
+        [1.3, 7.9, 8.2], small=True)
+d.P("Tout le travail d'image (composition, scellement, rastérisation, lecture) s'exécute dans <b>BoundedImaging</b> (tâche 27) : nombre de tâches simultanées "
+    "et durée bornés, 503 si le moteur est occupé. Le moteur est sans état et sûr en concurrence : une seule instance sert toutes les requêtes.")
+
+d.H2("Domaine d'insertion : une relation entre deux coefficients DCT")
+d.P("La page est découpée en blocs 8×8 de luminance (LumaBlocks). Chaque bloc porte <b>un bit</b>, codé par l'<b>ordre</b> de deux coefficients DCT de même fréquence, "
+    "(u=2, v=1) et (u=1, v=2) (CoefficientPair) : bit 1 si le premier dépasse le second d'au moins la marge, bit 0 dans le cas inverse. "
+    "Écrire déplace chaque coefficient de la moitié de l'écart manquant, en sens opposé : c'est la plus petite modification qui atteint la marge, et un bloc déjà dans le bon ordre n'est pas touché. "
+    "Le coefficient continu (luminosité moyenne) n'est jamais modifié.")
+d.P("<b>Pourquoi une relation et non une valeur</b> : la compression JPEG et le redimensionnement modifient les deux coefficients d'une même fréquence presque de la même façon ; "
+    "le signe de leur différence résiste bien mieux que chaque valeur. Mesures du prototype : 0 % de bits faux après JPEG 75 avec une marge de 40, 0,4 % après une réduction à 75 % avec une marge de 32. "
+    "<b>Marge retenue : 32</b> (PSNR de 44 dB avec 6 répétitions).")
+
+d.H2("Placement secret et couches disjointes")
+d.P("L'ordre des blocs est une permutation secrète (KeyedPermutation) : Fisher-Yates alimenté par HMAC-SHA256 (clé plateforme PLACEMENT, étiquette, compteur), "
+    "avec rejet pour que chaque ordre soit équiprobable. Même clé et même nombre de blocs donnent le même ordre sur toutes les JVM. "
+    "Les couches prennent des tranches successives de cet ordre : <b>aucun bloc n'est partagé</b>.")
+d.table([["Couche", "Blocs (tranche de l'ordre secret)", "Contenu", "Clé"],
+         ["Sceau (tâche 3)", "0 à 48 959 (4 mots RS × 255 octets × 8 bits × 6 répétitions)", "Diplôme signé + profil de la zone du nom", "Plateforme SEAL_ENCRYPTION"],
+         ["Filigrane (tâche 2)", "48 960 à 49 983 (1 024)", "Motif secret de l'établissement", "Établissement WATERMARK"],
+         ["Empreinte (tâche 4)", "49 984 à 50 623 (640 = 64 bits × 10)", "Copy-Id de la copie", "Établissement FINGERPRINT"]],
+        [3.0, 6.2, 4.4, 3.8], small=True)
+d.P("Total : 50 624 blocs. La plus petite page acceptée (1800 × 1800 px, 50 625 blocs) les contient tous ; une page A4 à 300 dpi en compte 135 780.")
+
+d.H2("Les couches")
+d.H3("Sceau : le diplôme signé, caché et chiffré")
+d.L(["<b>Codage</b> (SealCodec) : format binaire strict du diplôme signé et du profil de la zone du nom ; tout octet inattendu est refusé à la lecture.",
+     "<b>Chiffrement</b> (SealCipher) : AES-256-GCM, nonce aléatoire, données associées « eburseal.seal.v1 » ; un sceau modifié ou fabriqué sans la clé ne se déchiffre pas.",
+     "<b>Correction d'erreurs</b> (ReedSolomon, SealFrame) : RS(255,191) sur GF(256), polynôme 0x11D (Berlekamp-Massey, Chien, Forney) : 32 octets réparables par mot de code.",
+     "<b>Répétition</b> (SealLayer) : chaque bit écrit 6 fois ; à la lecture, les valeurs souples des 6 copies sont additionnées avant de décider.",
+     "<b>La signature n'est pas vérifiée par le moteur</b> : un sceau qui se déchiffre prouve qu'il vient de la plateforme, pas que l'établissement l'a signé. "
+     "La signature Ed25519 est vérifiée ensuite, avec la clé du kid écrit dans le sceau ; une clé retirée par rotation vérifie encore ce qu'elle a signé."])
+d.H3("Filigrane : qui a émis")
+d.P("1 024 bits secrets = HMAC-SHA256(clé WATERMARK de l'établissement, étiquette, n) (WatermarkLayer). La lecture est une <b>corrélation</b> : le sceau nomme l'établissement, "
+    "on vérifie seulement si <i>son</i> motif est présent en comptant les blocs dont le signe concorde. Avec une autre clé, la concordance est due au hasard : 50 %, écart-type 1,6 % pour 1 024 blocs.")
+d.table([["Seuil", "Lecture", "Mesuré (page de test)"],
+         ["≥ 75 %", "PRESENT", "page authentique : 99,9 à 100 %, y compris après JPEG 75 et réduction à 75 %"],
+         ["60 à 75 %", "UNREADABLE (zone grise)", "—"],
+         ["&lt; 60 %", "ABSENT", "autre clé ou page non marquée : environ 51 %"]],
+        [2.6, 4.4, 10.4], small=True)
+d.H3("Empreinte : à qui la copie a été remise")
+d.P("Copy-Id de 64 bits, masqué par un OU exclusif avec 64 bits secrets HMAC-SHA256(clé FINGERPRINT, étiquette), chaque bit écrit 10 fois (FingerprintLayer). "
+    "Le Copy-Id n'est rendu que si, en moyenne, au moins <b>85 %</b> des copies concordent avec leur bit ; sinon rien : le moteur n'invente jamais un Copy-Id. "
+    "Mesures : 99,7 à 99,8 % sur une page marquée (aussi après JPEG 75 et réduction à 75 %), 58,6 % sur une page non marquée. "
+    "Sans la clé, les bits paraissent aléatoires : personne ne peut lire un Copy-Id ni en écrire un choisi. Le Copy-Id <b>n'est jamais montré</b> au public (SR-DIM-08).")
+d.H3("Zone du nom : un nom remplacé sur un vrai diplôme")
+d.P("Le nom n'est ni signé ni stocké (vie privée). Sans contrôle, un faussaire pourrait imprimer son nom sur le diplôme authentique d'un camarade : sceau et filigrane, répartis sur toute la page, resteraient lisibles. "
+    "Au scellement, la zone du nom est découpée en 48 bandes verticales ; la quantité d'encre de chaque bande est gardée sur 4 bits, dans le sceau chiffré (NameZoneCheck, #84). "
+    "À la vérification, le profil est mesuré à nouveau : écart ≤ 2,0 PRESENT, ≥ 3,5 ABSENT (verdict FORGED), entre les deux UNREADABLE. "
+    "Mesures du banc (8 noms) : vrais diplômes sous 0,82 après JPEG 50, réduction à 50 %, impression-numérisation ou décalage de 14 px ; nom remplacé, même proche, à 4,0 ou plus.")
+
+d.H2("Réalignement, première version (tâche 6)")
+d.P("L'ordre secret dépend du nombre de blocs : une page lue à une autre taille perd son sceau. Toute page émise a un grand côté de 3 508 px (A4 à 300 dpi). "
+    "Si la page telle quelle ne donne pas de sceau, elle est redimensionnée (bicubique, proportions gardées) pour retrouver ce grand côté ; comme le petit côté n'est connu qu'au pixel près, "
+    "on essaie la taille arrondie, puis un bloc de moins et un bloc de plus (Realignment). C'est le sceau décodé (Reed-Solomon puis AES-GCM) qui prouve l'alignement. "
+    "Mesures : relecture complète (sceau, filigrane, Copy-Id) après réduction à 75 % et 60 %, agrandissement à 125 %, réduction puis JPEG 75 ; "
+    "pire cas, une image sans sceau : 1 + 3 tentatives, 1,2 s.")
+
+d.H2("Le verdict (tâche 7)")
+d.P("FailClosedVerdictPolicy applique les règles dans cet ordre ; la première qui s'applique donne le verdict. Toute preuve manquante abaisse la réponse, jamais l'inverse.")
+d.table([["Ordre", "Condition", "Verdict"],
+         ["1", "Page non alignée ou sceau illisible", "UNDETERMINED"],
+         ["2", "Signature invalide (sceau modifié ou mauvaise clé)", "FORGED"],
+         ["3", "Signature non vérifiable (kid inconnu, erreur serveur)", "UNDETERMINED"],
+         ["4", "Filigrane ABSENT (sceau copié sur une autre page) ou zone du nom ABSENT (nom remplacé)", "FORGED"],
+         ["5", "Diplôme révoqué au registre", "REVOKED (avec revokedAt)"],
+         ["6", "Diplôme inconnu du registre, ou différent de celui du sceau", "UNDETERMINED"],
+         ["7", "Filigrane ou zone du nom UNREADABLE", "UNDETERMINED"],
+         ["8", "Sinon : aligné, sceau, signature valide, filigrane et nom PRESENT, diplôme actif", "AUTHENTIC"]],
+        [1.4, 11.6, 4.4], small=True)
+d.P("REVOKED passe <b>après</b> le contrôle du filigrane : un sceau copié depuis un diplôme révoqué sur une page fabriquée est d'abord un faux. "
+    "Un diplôme inconnu au registre mais correctement signé n'est pas FORGED : la clé de l'établissement l'a signé, c'est le registre qu'il faut examiner.")
+
+d.H2("Le PDF émis")
+d.P("Une seule image JPEG qualité 95, insérée telle quelle (pas de seconde compression), sans métadonnées (ni titre, ni auteur, ni XMP : le nom n'existe que dans les pixels). "
+    "La page est plus grande d'un demi-pixel : PDFBox arrondit à l'entier inférieur au rendu, et avec la taille exacte une page de 2 480 px revenait à 2 479 px, une colonne de blocs était perdue et le sceau illisible "
+    "(défaut trouvé par le test theSealSurvivesThePdf). La CI d'intégration vérifie de bout en bout, sur WildFly : PDF émis → AUTHENTIC, puis après révocation → REVOKED avec sa date.")
+
+d.H2("Limites connues")
+d.P("Ces limites sont assumées pour cette version ; aucune ne peut conduire à un verdict AUTHENTIC à tort, sauf la première, qui n'est pas un faux.")
+d.table([["Limite", "Conséquence", "Piste"],
+         ["Copie intégrale d'un vrai diplôme (photocopie, fichier transmis)", "AUTHENTIC : c'est le vrai diplôme. Le contrôle porte sur la personne qui le présente", "Partage nominatif ; Copy-Id pour tracer la fuite"],
+         ["Page coupée, décalée, tournée ou photographiée en perspective", "Sceau illisible : UNDETERMINED, jamais AUTHENTIC (testé)", "Motif de synchronisation (clé SYNC_PATTERN déjà réservée), détection des coins"],
+         ["Page émise à une autre taille que 3 508 px de grand côté, puis redimensionnée", "Le réalignement vise 3 508 px : UNDETERMINED", "Garder la taille dans les métadonnées de vérification, ou essayer plusieurs tailles standards"],
+         ["Faussaire adaptatif sur la zone du nom", "Avec la page d'origine, il peut mesurer le profil et ajouter des marques légères pour l'imiter (profil à une dimension)", "Grille à deux dimensions : demande plus d'octets que le sceau n'en laisse (3 libres)"],
+         ["Changement de nom qui garde l'encre de chaque bande (accent, voyelle de même largeur)", "Non détecté ; ne permet pas d'utiliser le diplôme d'une autre personne", "—"],
+         ["Collusion de plusieurs copies", "En comparant des copies, on peut brouiller l'empreinte : Copy-Id illisible. Sceau, filigrane et verdict ne changent pas, seul le traçage est perdu", "Codes anti-collusion (Tardos)"],
+         ["Oracle de vérification", "La vérification publique permet d'essayer des retouches ; enlever une marque donne UNDETERMINED, jamais AUTHENTIC, et aucun score n'est rendu (SR-DIM-09)", "Limitation de débit dédiée à la vérification de fichiers"],
+         ["Impression puis numérisation, photos réelles", "Non mesuré par les tests automatiques (pages synthétiques) ; le banc couvre JPEG et redimensionnement", "Campagne de mesures sur papier"],
+         ["Clés plateforme communes (placement, chiffrement du sceau)", "Leur vol permet de lire les sceaux de tous les établissements, pas de signer (la signature reste par établissement)", "Rotation des clés plateforme, versionnée dans le sceau"],
+         ["Copy-Id lu mais pas encore exploité", "La route de nouvelle copie n'est pas servie (#99) ; le Copy-Id lu n'est pas encore journalisé", "Journaliser le Copy-Id lu pour l'établissement (jamais au public)"]],
+        [4.4, 7.6, 5.4], small=True, keep=False)
+
+d.H2("Tests de référence")
+d.table([["Classe de test", "Ce qu'elle prouve"],
+         ["CoefficientPairTest, Dct8x8Test, LumaBlocksTest", "Domaine d'insertion : un bit par bloc, DCT inversible, le coefficient continu intact"],
+         ["KeyedPermutationTest", "Ordre déterministe par clé, différent entre clés, sans biais"],
+         ["SealCodecTest, SealCipherTest, ReedSolomonTest, SealFrameTest, SealLayerTest", "Sceau : format strict, GCM refuse toute modification, réparation RS, lecture après JPEG et redimensionnement"],
+         ["WatermarkLayerTest, FingerprintLayerTest", "Filigrane et empreinte : présence avec la bonne clé, absence avec une autre, robustesse, pages trop petites"],
+         ["NameZoneCheckTest", "Nom d'origine PRESENT après dégradations ; nom remplacé ABSENT"],
+         ["RealignmentTest", "Page redimensionnée relue ; page coupée UNDETERMINED"],
+         ["DctEngineTest, DiplomaPdfTest", "Moteur complet ; sceau relu après passage par le PDF, taille exacte"],
+         ["FailClosedVerdictPolicyTest", "Ordre des règles du verdict, AUTHENTIC seulement avec toutes les preuves"],
+         ["deploy/ci/api-integration.sh", "Sur WildFly + PostgreSQL : PDF émis AUTHENTIC, puis REVOKED après révocation"]],
+        [6.6, 10.8], small=True)
 
 # =====================================================================
 d.H1("Risques résiduels et suite")

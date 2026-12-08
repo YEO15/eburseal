@@ -10,8 +10,8 @@ Facteurs OWASP Risk Rating (échelles officielles 0-9) :
 Les valeurs décrivent le risque INHÉRENT : l'application telle qu'elle serait sans les contre-mesures prévues.
 """
 
-VERSION = "1.1"
-DATE = "16/11/2026"
+VERSION = "1.2"
+DATE = "08/12/2026"
 
 # --------------------------------------------------------------------------- éléments du DFD
 ELEMENTS = [
