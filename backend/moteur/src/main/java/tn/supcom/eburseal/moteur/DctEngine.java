@@ -15,18 +15,18 @@ import java.util.Optional;
 import java.util.regex.Pattern;
 
 /**
- * The DCT 8x8 engine. Layers in place: the seal (task 3) and the watermark (task 2).
+ * The DCT 8x8 engine. Layers, in the same secret order of blocks and never sharing one:
+ * the seal (task 3), the watermark (task 2) and the fingerprint of the copy (task 4).
  *
- * <p>Still to come: fingerprint (task 4) and re-alignment (task 6). Until then
- * {@link #extract} reports no copy.
+ * <p>Still to come: re-alignment (task 6).
  *
  * <p>Stateless and thread-safe: the keys are fixed at construction, every call works on its
  * own copy of the page.
  */
 public final class DctEngine implements DissimulationEngine {
 
-    /** Length of the derived watermark key, in bytes. */
-    private static final int WATERMARK_KEY = 32;
+    /** Length of the derived watermark and fingerprint keys, in bytes. */
+    private static final int MARK_KEY = 32;
 
     /** Fingerprint of a copy: 64 bits, 16 lowercase hex characters (API contract v4). */
     private static final Pattern COPY_ID = Pattern.compile("[0-9a-f]{16}");
@@ -54,15 +54,18 @@ public final class DctEngine implements DissimulationEngine {
         }
         byte[] nameCheck = NameZoneCheck.measure(page, nameZone);      // on the page as composed
         LumaBlocks blocks = LumaBlocks.of(page);
-        byte[] watermarkKey = keys.derive(InstitutionPurpose.WATERMARK, WATERMARK_KEY);
+        byte[] watermarkKey = keys.derive(InstitutionPurpose.WATERMARK, MARK_KEY);
+        byte[] fingerprintKey = keys.derive(InstitutionPurpose.FINGERPRINT, MARK_KEY);
         try {
             int[] order = SealLayer.order(platformKeys, blocks);
             seal.write(blocks, order, diploma, nameCheck);
             WatermarkLayer.write(blocks, order, watermarkKey);
+            FingerprintLayer.write(blocks, order, fingerprintKey, copyId);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("seal cryptography unavailable", e);   // server fault, not the caller's
         } finally {
             Arrays.fill(watermarkKey, (byte) 0);
+            Arrays.fill(fingerprintKey, (byte) 0);
         }
         return new SealedDocument(blocks.toImage(), diploma.diplomaId(), copyId);
     }
@@ -86,25 +89,23 @@ public final class DctEngine implements DissimulationEngine {
         // Until task 6, a decoded seal is what proves the blocks lined up.
         IssuedDiploma diploma = found.get().diploma();
         MarkReading name = NameZoneCheck.compare(photo, found.get().nameCheck());
-        return new Extraction(true, Optional.of(diploma), watermark(blocks, order, keys, diploma), Optional.empty(), name);
-    }
-
-    /**
-     * The watermark of the institution named in the seal. An unknown kid, or a kid of another
-     * institution, gives UNREADABLE: the verdict is then decided by the signature check.
-     */
-    private static MarkReading watermark(LumaBlocks blocks, int[] order, KeyLookup keys, IssuedDiploma diploma) {
-        Optional<VerificationKeys> found = keys.byKid(diploma.kid());
-        if (found.isEmpty() || !found.get().institution().equals(diploma.institution())) {
-            return MarkReading.UNREADABLE;
+        Optional<VerificationKeys> institution = keys.byKid(diploma.kid())
+                .filter(k -> k.institution().equals(diploma.institution()));
+        if (institution.isEmpty()) {
+            // Unknown kid, or a kid of another institution: no key to judge the marks with.
+            // UNREADABLE, never PRESENT: the verdict is then decided by the signature check.
+            return new Extraction(true, Optional.of(diploma), MarkReading.UNREADABLE, Optional.empty(), name);
         }
-        byte[] key = found.get().derive(InstitutionPurpose.WATERMARK, WATERMARK_KEY);
+        byte[] watermarkKey = institution.get().derive(InstitutionPurpose.WATERMARK, MARK_KEY);
+        byte[] fingerprintKey = institution.get().derive(InstitutionPurpose.FINGERPRINT, MARK_KEY);
         try {
-            return WatermarkLayer.read(blocks, order, key);
+            return new Extraction(true, Optional.of(diploma), WatermarkLayer.read(blocks, order, watermarkKey),
+                    FingerprintLayer.read(blocks, order, fingerprintKey), name);
         } catch (GeneralSecurityException e) {
-            throw new IllegalStateException("watermark cryptography unavailable", e);
+            throw new IllegalStateException("mark cryptography unavailable", e);
         } finally {
-            Arrays.fill(key, (byte) 0);
+            Arrays.fill(watermarkKey, (byte) 0);
+            Arrays.fill(fingerprintKey, (byte) 0);
         }
     }
 }
