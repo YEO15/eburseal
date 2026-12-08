@@ -108,6 +108,7 @@ grep -qiE "^location: .*/diplomas/$ID" <<<"$HEADERS_OUT" && pass "201 gives the 
 grep -qi '^content-type: application/pdf' <<<"$HEADERS_OUT" && [ "$(head -c 5 "$tmp/body")" = "%PDF-" ] \
     && pass "the sealed diploma is a PDF" || fail "201 is not a PDF"
 grep -qa "Awa Kon" "$tmp/body" && fail "the holder's name is in the PDF as text" || pass "the name is only in the pixels"
+cp "$tmp/body" "$tmp/issued.pdf"
 call POST /diplomas "$ISSUE" "$ISSUER_TOKEN";               expect "same holder, title and year again (duplicate)" 409
 [ "$(header diploma-id)" = "$ID" ] && pass "the duplicate 409 names the diploma already issued" \
                                    || fail "duplicate 409 without the right Diploma-Id"
@@ -120,6 +121,27 @@ call POST /verify "$DIPLOMA";                               expect "verify genui
 TAMPERED=$(jq -c '.year = 2025' <<<"$DIPLOMA")
 call POST /verify "$TAMPERED";                              expect "verify tampered diploma" 200
 [ "$(jq -r .verdict <<<"$BODY_OUT")" = "FORGED" ] && pass "tampered diploma is FORGED" || fail "tampered diploma not FORGED: $BODY_OUT"
+
+echo "== Verify a file (task 10): multipart/form-data, part \"file\""
+# upload FIELD=@PATH;type=MIME -> sets STATUS, BODY_OUT, HEADERS_OUT
+upload() {
+    STATUS=$("${CURL[@]}" -X POST -F "$1" -D "$tmp/headers" -o "$tmp/body" -w '%{http_code}' "$API/verify" || echo 000)
+    BODY_OUT=$(cat "$tmp/body" 2>/dev/null || true)
+    HEADERS_OUT=$(cat "$tmp/headers" 2>/dev/null || true)
+}
+upload "file=@$tmp/issued.pdf;type=application/pdf";        expect "verify the issued PDF" 200
+[ "$(jq -r .verdict <<<"$BODY_OUT")" = "AUTHENTIC" ] && pass "the issued PDF is AUTHENTIC" || fail "issued PDF not AUTHENTIC: $BODY_OUT"
+[ "$(jq -r 'keys|join(",")' <<<"$BODY_OUT")" = "diploma,verdict" ] && pass "the answer has the verdict and the diploma only" \
+                                                              || fail "unexpected fields: $BODY_OUT"
+[ "$(jq -r '.diploma|keys|join(",")' <<<"$BODY_OUT")" = "institution,issuedAt,title,year" ] \
+    && pass "the diploma part is institution, title, year, issue date" || fail "diploma part leaks: $BODY_OUT"
+grep -qiE 'holder|CI-API|Awa|copy|kid|signature|score' <<<"$BODY_OUT" && fail "the answer reveals the holder, the copy or a score" \
+                                                              || pass "no holder, copy or score in the answer (SR-DIM-08/09)"
+printf 'not a diploma' > "$tmp/note.txt"
+upload "file=@$tmp/note.txt;type=text/plain";               expect "verify a text file" 400
+no_leak "verify a text file"
+upload "photo=@$tmp/issued.pdf;type=application/pdf";       expect "verify without a \"file\" part" 400
+no_leak "verify without a file part"
 
 echo "== Stored diplomas (B2): anti-IDOR / BOLA"
 call GET "/diplomas/$ID" "" "$ISSUER_TOKEN";                expect "read own institution's diploma" 200
